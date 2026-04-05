@@ -126,6 +126,20 @@ const extractMetricsRowsFromResponseBody = (body) => {
   return normalizeInstancesMetricsRows(rawPayload);
 };
 
+const extractGetStatsFromResponseBody = (body) => {
+  if (body == null || typeof body !== "object") return null;
+  const gs = body.getStats;
+  return gs != null && typeof gs === "object" ? gs : null;
+};
+
+const extractMetricsTotalFromResponseBody = (body) => {
+  if (body == null || typeof body !== "object") return null;
+  const t = body.total;
+  if (t == null || t === "") return null;
+  const n = Number(t);
+  return Number.isFinite(n) ? n : null;
+};
+
 const STATUS_ORDER = [
   "Draft",
   "Inactive",
@@ -148,8 +162,8 @@ const mapStatusKeyToLabel = (key) => {
     .join(" ");
 };
 
-/** Chart slice label → `category` for `metrics/get-dashboard-details` (and legacy report filters). */
-const chartLabelToDashboardCategory = (chartLabel) => {
+/** Chart slice label → API `status` string (e.g. get-dashboard-details, download). */
+const chartLabelToRequestStatus = (chartLabel) => {
   const s = String(chartLabel || "").trim();
   if (s === "In-Progress") return "In Progress";
   return s;
@@ -256,6 +270,32 @@ const toTitle = (value) =>
     .replace(/\s+/g, " ")
     .replace(/\b\w/g, (c) => c.toUpperCase());
 
+/** Sum all numeric values under keys in getStats approver / owner / contract_owner maps. */
+const isStakeholderCountMap = (obj) =>
+  obj != null && typeof obj === "object" && !Array.isArray(obj);
+
+const sumStakeholderBucketValues = (obj) => {
+  if (!isStakeholderCountMap(obj)) return 0;
+  let sum = 0;
+  for (const key of Object.keys(obj)) {
+    if (String(key).trim() === "") continue;
+    const v = obj[key];
+    sum += Number(v) || 0;
+  }
+  return sum;
+};
+
+/** Row fallback: same semantics as API maps — per-email counts, then sum all bucket values. */
+const tallyStakeholderFieldFromRows = (rowList, field) => {
+  const acc = {};
+  rowList.forEach((r) => {
+    const k = String(r?.[field] ?? "").trim();
+    if (!k) return;
+    acc[k] = (acc[k] || 0) + 1;
+  });
+  return Object.values(acc).reduce((s, v) => s + (Number(v) || 0), 0);
+};
+
 /** One color per bar when plotOptions.bar.distributed is true (cycles if more bars than entries). */
 const OVERVIEW_DISTRIBUTED_BAR_COLORS = [
   "#6366f1",
@@ -309,6 +349,8 @@ const ObligationOverview = ({
   dashboardLoaded,
   dashboardParams,
   dashboardData,
+  dashboardGetStats,
+  dashboardMetricsTotal,
   companyList,
   companyLoading,
   setDashboardLoading,
@@ -330,6 +372,9 @@ const ObligationOverview = ({
     [dashboardData]
   );
 
+  const getStats =
+    dashboardGetStats != null && typeof dashboardGetStats === "object" ? dashboardGetStats : null;
+
   const statusChartLabelsRef = useRef([]);
   const [statusModalOpen, setStatusModalOpen] = useState(false);
   const [statusModalLabel, setStatusModalLabel] = useState("");
@@ -340,7 +385,7 @@ const ObligationOverview = ({
   const [statusSearchPanelVisible, setStatusSearchPanelVisible] = useState(false);
   const [statusModalDownloading, setStatusModalDownloading] = useState(false);
 
-  /** Loads modal table via `metrics/get-dashboard-details` (payload matches backend contract). */
+  /** Loads modal table via `metrics/get-dashboard-details` (payload shape matches Network tab contract). */
   const fetchStatusModalReport = useCallback(
     async (chartLabel, searchText) => {
       if (!chartLabel) return;
@@ -356,7 +401,7 @@ const ObligationOverview = ({
         message.warning("Select a valid date range.");
         return;
       }
-      const category = chartLabelToDashboardCategory(chartLabel);
+      const statusValue = chartLabelToRequestStatus(chartLabel);
       const searchTrim = String(searchText ?? "").trim();
       setStatusModalLoading(true);
       try {
@@ -365,12 +410,10 @@ const ObligationOverview = ({
           team: null,
           start_date,
           end_date,
-          category,
+          status: [statusValue],
           from_id: 0,
           to_id: STATUS_REPORT_MODAL_PAGE_SIZE,
-          query: [],
-          search: searchTrim,
-          dashboard_filter: [],
+          ...(searchTrim ? { search: searchTrim } : {}),
         });
         if (res?.data?.statuscode === 200) {
           const raw = res.data;
@@ -437,7 +480,7 @@ const ObligationOverview = ({
       message.warning("Select a valid date range on the overview.");
       return;
     }
-    const statusFilter = chartLabelToDashboardCategory(statusModalLabel);
+    const statusFilter = chartLabelToRequestStatus(statusModalLabel);
     setStatusModalDownloading(true);
     const searchTrim = statusSearchTerm.trim();
     const startRes = await startDownloadObligationReportFunc({
@@ -542,24 +585,41 @@ const ObligationOverview = ({
   }, [dateRange]);
 
   const statusChart = useMemo(() => {
-    const statusTotals = {};
     const preferUserStatus = isUserRoleSelected();
-    rows.forEach((row) => {
-      const userStatus = row?.user_status && typeof row.user_status === "object" ? row.user_status : null;
-      const adminStatus = row?.admin_status && typeof row.admin_status === "object" ? row.admin_status : null;
-      const source = preferUserStatus
-        ? (userStatus || adminStatus || {})
-        : (adminStatus || userStatus || {});
-      Object.entries(source).forEach(([k, v]) => {
-        const count = Number(v) || 0;
-        const label = mapStatusKeyToLabel(k);
-        statusTotals[label] = (statusTotals[label] || 0) + count;
+    const buildFromRowObjects = () => {
+      const statusTotals = {};
+      rows.forEach((row) => {
+        const userStatus = row?.user_status && typeof row.user_status === "object" ? row.user_status : null;
+        const adminStatus = row?.admin_status && typeof row.admin_status === "object" ? row.admin_status : null;
+        const source = preferUserStatus ? (userStatus || {}) : (adminStatus || {});
+        Object.entries(source).forEach(([k, v]) => {
+          const count = Number(v) || 0;
+          const label = mapStatusKeyToLabel(k);
+          statusTotals[label] = (statusTotals[label] || 0) + count;
+        });
       });
-    });
+      return statusTotals;
+    };
+
+    let statusTotals = {};
+    if (getStats) {
+      const userSt = getStats.user_status && typeof getStats.user_status === "object" ? getStats.user_status : null;
+      const adminSt = getStats.admin_status && typeof getStats.admin_status === "object" ? getStats.admin_status : null;
+      const source = preferUserStatus ? (userSt || {}) : (adminSt || {});
+      if (Object.keys(source).length > 0) {
+        Object.entries(source).forEach(([k, v]) => {
+          const label = mapStatusKeyToLabel(k);
+          statusTotals[label] = Number(v) || 0;
+        });
+      }
+    }
+    if (Object.keys(statusTotals).length === 0) {
+      statusTotals = buildFromRowObjects();
+    }
     const labels = STATUS_ORDER.filter((label) => (statusTotals[label] || 0) > 0);
     const series = labels.map((label) => statusTotals[label]);
     return { labels, series };
-  }, [rows]);
+  }, [rows, getStats]);
 
   statusChartLabelsRef.current = statusChart.labels;
 
@@ -588,6 +648,22 @@ const ObligationOverview = ({
   );
 
   const triggeredChart = useMemo(() => {
+    if (getStats?.types && typeof getStats.types === "object") {
+      let yes = 0;
+      let typeSum = 0;
+      Object.entries(getStats.types).forEach(([k, v]) => {
+        const n = Number(v) || 0;
+        typeSum += n;
+        if (String(k).toLowerCase().replace(/\s+/g, " ").trim() === "event based") {
+          yes += n;
+        }
+      });
+      const total =
+        dashboardMetricsTotal != null && dashboardMetricsTotal >= 0 ? dashboardMetricsTotal : typeSum;
+      const no = Math.max(0, total - yes);
+      if (yes === 0 && no === 0) return { labels: ["Yes", "No"], series: [0, 0] };
+      return { labels: ["Yes", "No"], series: [yes, no] };
+    }
     let yes = 0;
     let no = 0;
     rows.forEach((row) => {
@@ -598,23 +674,40 @@ const ObligationOverview = ({
     });
     if (yes === 0 && no === 0) return { labels: ["Yes", "No"], series: [0, 0] };
     return { labels: ["Yes", "No"], series: [yes, no] };
-  }, [rows]);
+  }, [rows, getStats, dashboardMetricsTotal]);
 
   const stakeholderChart = useMemo(() => {
-    const approverCount = new Set(rows.map((r) => String(r?.approver || "").trim()).filter(Boolean)).size;
-    const ownerCount = new Set(rows.map((r) => String(r?.owner || "").trim()).filter(Boolean)).size;
-    const contractOwnerCount = new Set(rows.map((r) => String(r?.contract_owner || "").trim()).filter(Boolean)).size;
+    const categories = [
+      "Obligation Approver",
+      "Obligation Owner",
+      "Business User/Contract Owner",
+    ];
+    const approverTotal = isStakeholderCountMap(getStats?.approver)
+      ? sumStakeholderBucketValues(getStats.approver)
+      : tallyStakeholderFieldFromRows(rows, "approver");
+    const ownerTotal = isStakeholderCountMap(getStats?.owner)
+      ? sumStakeholderBucketValues(getStats.owner)
+      : tallyStakeholderFieldFromRows(rows, "owner");
+    const contractOwnerTotal = isStakeholderCountMap(getStats?.contract_owner)
+      ? sumStakeholderBucketValues(getStats.contract_owner)
+      : tallyStakeholderFieldFromRows(rows, "contract_owner");
     return {
-      categories: [
-        "Obligation Approver",
-        "Obligation Owner",
-        "Business User/Contract Owner",
-      ],
-      series: [approverCount, ownerCount, contractOwnerCount],
+      categories,
+      series: [approverTotal, ownerTotal, contractOwnerTotal],
     };
-  }, [rows]);
+  }, [rows, getStats]);
 
   const categoryChart = useMemo(() => {
+    if (getStats?.obligation_category && typeof getStats.obligation_category === "object") {
+      const entries = Object.entries(getStats.obligation_category).filter(
+        ([k]) => String(k).trim() !== ""
+      );
+      if (entries.length > 0) {
+        const categories = entries.map(([k]) => k);
+        const series = entries.map(([, v]) => Math.round(Number(v)) || 0);
+        return { categories, series };
+      }
+    }
     const counts = {};
     rows.forEach((row) => {
       const key = String(row?.obligation_category || "").trim() || "Others";
@@ -625,9 +718,23 @@ const ObligationOverview = ({
       categories: categories.length ? categories : [],
       series: categories.length ? categories.map((c) => counts[c]) : [],
     };
-  }, [rows]);
+  }, [rows, getStats]);
 
   const priorityChart = useMemo(() => {
+    if (getStats?.priority && typeof getStats.priority === "object") {
+      const counts = { High: 0, Medium: 0, Low: 0 };
+      Object.entries(getStats.priority).forEach(([k, v]) => {
+        const p = toTitle(k);
+        if (p === "High" || p === "Medium" || p === "Low") {
+          counts[p] += Math.round(Number(v)) || 0;
+        }
+      });
+      const labels = ["High", "Medium", "Low"];
+      const series = labels.map((k) => counts[k]);
+      if (series.some((n) => n > 0)) {
+        return { labels, series };
+      }
+    }
     const counts = { High: 0, Medium: 0, Low: 0 };
     rows.forEach((row) => {
       const p = toTitle(row?.priority || "");
@@ -636,7 +743,7 @@ const ObligationOverview = ({
     const labels = ["High", "Medium", "Low"];
     const series = labels.map((k) => counts[k]);
     return { labels, series };
-  }, [rows]);
+  }, [rows, getStats]);
 
   /** One bar per unique contract: total obligation row count (no category split / stacking). */
   const contractWiseCategoryChart = useMemo(() => {
@@ -829,6 +936,8 @@ const ObligationOverview = ({
           const rowsForStore = extractMetricsRowsFromResponseBody(startRes.data);
           setDashboardData({
             data: rowsForStore,
+            getStats: extractGetStatsFromResponseBody(startRes.data),
+            metricsTotal: extractMetricsTotalFromResponseBody(startRes.data),
             params: baseParams,
           });
           setLoadingCharts(false);
@@ -865,6 +974,8 @@ const ObligationOverview = ({
             const rowsForStore = extractMetricsRowsFromResponseBody(res.data);
             setDashboardData({
               data: rowsForStore,
+              getStats: extractGetStatsFromResponseBody(res.data),
+              metricsTotal: extractMetricsTotalFromResponseBody(res.data),
               params: baseParams,
             });
             setLoadingCharts(false);
@@ -1228,6 +1339,8 @@ const mapStateToProps = (state) => ({
   dashboardLoaded: state.analytics?.loaded,
   dashboardParams: state.analytics?.params,
   dashboardData: state.analytics?.data ?? [],
+  dashboardGetStats: state.analytics?.getStats ?? null,
+  dashboardMetricsTotal: state.analytics?.metricsTotal ?? null,
   /** Re-subscribe so first paint after OTP re-runs metrics when listCompany + NavTeamSelector settle */
   companyList: Array.isArray(state.company?.data) ? state.company.data : [],
   companyLoading: state.company?.loading ?? true,

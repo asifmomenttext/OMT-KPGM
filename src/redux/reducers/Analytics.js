@@ -8,6 +8,10 @@ import {
 const initialState = {
   loading: false,
   data: [],
+  /** Aggregates from instances-metrics `getStats` (preferred for overview charts). */
+  getStats: null,
+  /** Top-level `total` from instances-metrics response (e.g. row count). */
+  metricsTotal: null,
   params: null,
   loaded: false,
 };
@@ -28,9 +32,18 @@ export default function analyticsReducer(state = initialState, action) {
       } else if (p != null && typeof p === "object" && Array.isArray(p.data)) {
         nextData = p.data;
       }
+      const getStats =
+        payload?.getStats != null && typeof payload.getStats === "object" ? payload.getStats : null;
+      const metricsTotalRaw = payload?.metricsTotal;
+      const metricsTotal =
+        metricsTotalRaw != null && !Number.isNaN(Number(metricsTotalRaw))
+          ? Number(metricsTotalRaw)
+          : null;
       return {
         ...state,
         data: nextData,
+        getStats,
+        metricsTotal,
         params: payload?.params ?? null,
         loaded: true,
         loading: false,
