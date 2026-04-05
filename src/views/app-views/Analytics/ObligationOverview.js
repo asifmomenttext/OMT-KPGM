@@ -162,8 +162,8 @@ const mapStatusKeyToLabel = (key) => {
     .join(" ");
 };
 
-/** Chart slice label → API `status` string (e.g. get-dashboard-details, download). */
-const chartLabelToRequestStatus = (chartLabel) => {
+/** Chart slice label → `category` for `metrics/get-dashboard-details` (and legacy report filters). */
+const chartLabelToDashboardCategory = (chartLabel) => {
   const s = String(chartLabel || "").trim();
   if (s === "In-Progress") return "In Progress";
   return s;
@@ -206,6 +206,28 @@ const statusModalClause = (row) => {
   if (!no && !name) return "—";
   if (no && name) return `${no} — ${name}`;
   return no || name;
+};
+
+/** Client-side modal search for USER role (no second `get-dashboard-details` call). */
+const statusModalRowMatchesSearch = (row, term) => {
+  const t = String(term || "").trim().toLowerCase();
+  if (!t) return true;
+  const statusStr = String(statusModalObligationStatus(row) ?? "").toLowerCase();
+  const parts = [
+    statusModalObligationName(row),
+    row?.report_number,
+    row?.obligation_id,
+    row?.contract_id,
+    row?.obligation_description,
+    statusStr,
+    row?.due_date,
+    row?.types,
+    row?.frequency,
+    row?.priority,
+    row?.owner,
+    row?.approver,
+  ].map((x) => String(x ?? "").toLowerCase());
+  return parts.some((p) => p.includes(t));
 };
 
 /** Columns aligned with `get-obligation-status-report` / comprehensive obligation row shape. */
@@ -384,8 +406,10 @@ const ObligationOverview = ({
   const [statusSearchTerm, setStatusSearchTerm] = useState("");
   const [statusSearchPanelVisible, setStatusSearchPanelVisible] = useState(false);
   const [statusModalDownloading, setStatusModalDownloading] = useState(false);
+  /** USER: rows from the single chart-click `get-dashboard-details` call; reset/search filter this in memory. */
+  const statusModalBaselineRef = useRef([]);
 
-  /** Loads modal table via `metrics/get-dashboard-details` (payload shape matches Network tab contract). */
+  /** Loads modal table via `metrics/get-dashboard-details` (payload matches backend contract). */
   const fetchStatusModalReport = useCallback(
     async (chartLabel, searchText) => {
       if (!chartLabel) return;
@@ -401,7 +425,7 @@ const ObligationOverview = ({
         message.warning("Select a valid date range.");
         return;
       }
-      const statusValue = chartLabelToRequestStatus(chartLabel);
+      const category = chartLabelToDashboardCategory(chartLabel);
       const searchTrim = String(searchText ?? "").trim();
       setStatusModalLoading(true);
       try {
@@ -410,15 +434,21 @@ const ObligationOverview = ({
           team: null,
           start_date,
           end_date,
-          status: [statusValue],
+          category,
           from_id: 0,
           to_id: STATUS_REPORT_MODAL_PAGE_SIZE,
-          ...(searchTrim ? { search: searchTrim } : {}),
+          query: [],
+          search: searchTrim,
+          dashboard_filter: [],
         });
         if (res?.data?.statuscode === 200) {
           const raw = res.data;
           const arr = Array.isArray(raw?.data) ? raw.data : Array.isArray(raw) ? raw : [];
-          setStatusModalRows(dedupeStatusReportRows(arr));
+          const nextRows = dedupeStatusReportRows(arr);
+          setStatusModalRows(nextRows);
+          if (isUserRoleSelected()) {
+            statusModalBaselineRef.current = nextRows;
+          }
         } else {
           setStatusModalRows([]);
           message.error(res?.data?.message ?? "Failed to load obligations for this status.");
@@ -452,6 +482,9 @@ const ObligationOverview = ({
       setStatusSearchTerm("");
       setStatusSearchPanelVisible(false);
       setStatusModalOpen(true);
+      if (isUserRoleSelected()) {
+        statusModalBaselineRef.current = [];
+      }
       await fetchStatusModalReport(label, "");
     },
     [dateRange, fetchStatusModalReport]
@@ -480,7 +513,7 @@ const ObligationOverview = ({
       message.warning("Select a valid date range on the overview.");
       return;
     }
-    const statusFilter = chartLabelToRequestStatus(statusModalLabel);
+    const statusFilter = chartLabelToDashboardCategory(statusModalLabel);
     setStatusModalDownloading(true);
     const searchTrim = statusSearchTerm.trim();
     const startRes = await startDownloadObligationReportFunc({
@@ -1017,7 +1050,15 @@ const ObligationOverview = ({
             setStatusSearchInput("");
             setStatusSearchTerm("");
             setStatusSearchPanelVisible(false);
-            if (statusModalLabel) fetchStatusModalReport(statusModalLabel, "");
+            if (!statusModalLabel) return;
+            if (isUserRoleSelected()) {
+              const base = statusModalBaselineRef.current;
+              setStatusModalRows(
+                dedupeStatusReportRows(Array.isArray(base) ? [...base] : [])
+              );
+            } else {
+              fetchStatusModalReport(statusModalLabel, "");
+            }
           }}
           style={{ fontSize: 14, padding: 0, height: "auto" }}
         >
@@ -1032,7 +1073,19 @@ const ObligationOverview = ({
           const t = statusSearchInput.trim();
           setStatusSearchTerm(t);
           setStatusSearchPanelVisible(false);
-          if (statusModalLabel) fetchStatusModalReport(statusModalLabel, t);
+          if (!statusModalLabel) return;
+          if (isUserRoleSelected()) {
+            const base = statusModalBaselineRef.current;
+            if (!Array.isArray(base) || base.length === 0) return;
+            if (!t) {
+              setStatusModalRows(dedupeStatusReportRows([...base]));
+              return;
+            }
+            const filtered = base.filter((row) => statusModalRowMatchesSearch(row, t));
+            setStatusModalRows(dedupeStatusReportRows(filtered));
+          } else {
+            fetchStatusModalReport(statusModalLabel, t);
+          }
         }}
         enterButton
         allowClear
@@ -1269,6 +1322,7 @@ const ObligationOverview = ({
           setStatusSearchInput("");
           setStatusSearchTerm("");
           setStatusSearchPanelVisible(false);
+          statusModalBaselineRef.current = [];
         }}
         footer={null}
         width="95%"
