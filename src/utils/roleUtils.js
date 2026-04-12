@@ -13,9 +13,18 @@ export const normalizeRoleString = (role) => {
 export const isContractAdminEquivalent = (role) =>
   normalizeRoleString(role) === "CONTRACT ADMIN";
 
+/** Session role from localStorage / auth (handles SUPER-USER, SUPER USER, etc.). */
+export const isSuperUser = (role) => normalizeRoleString(role) === "SUPER USER";
+
 export const isCompanyAdminEquivalent = (role) => {
   const n = normalizeRoleString(role);
   return n === "COMPANY ADMIN" || n === "CONTRACT ADMIN";
+};
+
+/** Delegation menu/routes hidden for contract-admin and custom-user sessions. */
+export const isDelegationBlockedForRole = (role) => {
+  const n = normalizeRoleString(role);
+  return n === "CONTRACT ADMIN" || n === "CUSTOM USER";
 };
 
 /** For filters: SUPER-USER or any company-admin-equivalent role on a company row */

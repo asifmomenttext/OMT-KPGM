@@ -117,6 +117,20 @@ const FilesPopover = ({ files }) => {
 
 const emptyStr = (v) => (v != null && String(v).trim() !== "" ? v : "—");
 
+/**
+ * list-instance-for-approval often sends type as `o_type` / `o_types` instead of `types`.
+ * Use the same value for detail/save payloads so Event Based rows are not forced to Time Based.
+ */
+const getListRowTypes = (r) => {
+  if (r == null || typeof r !== "object") return "Time Based";
+  const candidates = [r.types, r.compliance_type, r.o_type, r.o_types, r.type];
+  for (let i = 0; i < candidates.length; i += 1) {
+    const c = candidates[i];
+    if (c != null && String(c).trim() !== "") return String(c).trim();
+  }
+  return "Time Based";
+};
+
 /** Instance role from API (e.g. escalator1, ESCALATOR-1) */
 const normalizeInstanceRole = (r) =>
   String(r?.role ?? "")
@@ -141,6 +155,17 @@ const canEsc1ApproveRowStatus = (r) => {
 /** Esc1 assignee may select / approve this row (checkbox + actions) */
 const canEsc1SelectOrApproveRow = (r) =>
   isEscalator1ApprovalRow(r) && canEsc1ApproveRowStatus(r);
+
+/** Escalator 1 column: prefer nested approver email from API. */
+const getEscalator1DisplayValue = (r) => {
+  const appr = r?.approver;
+  if (appr != null && typeof appr === "object" && !Array.isArray(appr)) {
+    const e = appr.email != null ? String(appr.email).trim() : "";
+    if (e) return e;
+  }
+  if (typeof appr === "string" && appr.trim()) return appr.trim();
+  return r?.escalator1;
+};
 
 const toDisplayText = (v) => {
   if (v == null) return "—";
@@ -251,9 +276,9 @@ const ApprovalsTable = ({
       key: "type",
       width: 110,
       ellipsis: true,
-      sorter: (a, b) => (a.types ?? a.compliance_type ?? "").localeCompare(b.types ?? b.compliance_type ?? ""),
+      sorter: (a, b) => getListRowTypes(a).localeCompare(getListRowTypes(b)),
       sortDirections: ["ascend", "descend"],
-      render: (_, r) => <CellWithEllipsis>{toDisplayText(r.types ?? r.compliance_type)}</CellWithEllipsis>,
+      render: (_, r) => <CellWithEllipsis>{toDisplayText(getListRowTypes(r))}</CellWithEllipsis>,
     },
     {
       title: "Priority",
@@ -277,13 +302,13 @@ const ApprovalsTable = ({
     },
     {
       title: "Escalator 1",
-      dataIndex: "escalator1",
       key: "escalator1",
       width: 140,
       ellipsis: true,
-      sorter: (a, b) => toDisplayText(a.escalator1).localeCompare(toDisplayText(b.escalator1)),
+      sorter: (a, b) =>
+        toDisplayText(getEscalator1DisplayValue(a)).localeCompare(toDisplayText(getEscalator1DisplayValue(b))),
       sortDirections: ["ascend", "descend"],
-      render: (v) => <CellWithEllipsis>{toDisplayText(v)}</CellWithEllipsis>,
+      render: (_, r) => <CellWithEllipsis>{getEscalator1DisplayValue(r)}</CellWithEllipsis>,
     },
     {
       title: "Files",
@@ -422,25 +447,39 @@ const ApprovalsPage = ({ isAuthenticated, authLoading }) => {
   const [searchTerm, setSearchTerm] = useState("");
   const [searchPanelVisible, setSearchPanelVisible] = useState(false);
   const [selectedRowKeys, setSelectedRowKeys] = useState([]);
+  const listInFlightKeyRef = useRef(null);
 
   const loadData = useCallback(async () => {
     if (!isAuthenticated || !companyId || !teamId) return;
+    const flightKey = `${companyId}|${teamId}|${searchTerm.trim()}`;
+    if (listInFlightKeyRef.current === flightKey) {
+      return;
+    }
+    listInFlightKeyRef.current = flightKey;
     setLoading(true);
-    const res = await listApprovalTaskFunc({
-      company: companyId,
-      team: teamId,
-      from_id: 0,
-      to_id: 20,
-      query: [],
-      search: searchTerm.trim() || "",
-    });
-    if (!isMountedRef.current) return;
-    setLoading(false);
-    if (res?.data?.statuscode === 200) {
-      setRawList(Array.isArray(res.data.data) ? res.data.data : []);
-    } else {
-      setRawList([]);
-      if (res) message.error(res?.data?.message || "Failed to load approval tasks.");
+    try {
+      const res = await listApprovalTaskFunc({
+        company: companyId,
+        team: teamId,
+        from_id: 0,
+        to_id: 20,
+        query: [],
+        search: searchTerm.trim() || "",
+      });
+      if (!isMountedRef.current) return;
+      if (res?.data?.statuscode === 200) {
+        setRawList(Array.isArray(res.data.data) ? res.data.data : []);
+      } else {
+        setRawList([]);
+        if (res) message.error(res?.data?.message || "Failed to load approval tasks.");
+      }
+    } finally {
+      if (listInFlightKeyRef.current === flightKey) {
+        listInFlightKeyRef.current = null;
+      }
+      if (isMountedRef.current) {
+        setLoading(false);
+      }
     }
   }, [isAuthenticated, companyId, teamId, searchTerm]);
 
@@ -459,7 +498,7 @@ const ApprovalsPage = ({ isAuthenticated, authLoading }) => {
     }
     setActionLoading(true);
     const data = allowed.map((r) => ({
-      types: r.types ?? r.compliance_type ?? "Time Based",
+      types: getListRowTypes(r),
       task_id: r.id ?? r.task_id,
       report_number: r.report_number,
       approval,
@@ -604,7 +643,7 @@ const ApprovalsPage = ({ isAuthenticated, authLoading }) => {
                 <ObligationDetails
                   taskId={tab.record?.id ?? tab.record?.task_id}
                   reportNumber={tab.record?.report_number}
-                  types={tab.record?.types ?? tab.record?.compliance_type ?? "Time Based"}
+                  types={getListRowTypes(tab.record)}
                   instanceRow={tab.record}
                   roleContext="escalator1"
                   setshow={(val) => {

@@ -9,6 +9,7 @@ import utils from "../../utils";
 import {
   isCompanyAdminEquivalent,
   isContractAdminEquivalent,
+  isDelegationBlockedForRole,
 } from "../../utils/roleUtils";
 import { onMobileNavToggle } from "../../redux/actions/Theme";
 import {
@@ -395,87 +396,13 @@ const userNavTree = [
           },
         ],
       },
-      {
-        key: "due-date-manager",
-        path: `${APP_PREFIX_PATH}/`,
-        title: "sidenav.due-date-manager",
-        icon: CalendarOutlined,
-        breadcrumb: true,
-        submenu: [
-          {
-            key: "due-date-manager-time-based",
-            path: `${APP_PREFIX_PATH}/due-date-manager/time-based`,
-            title: "sidenav.change-due-date-time",
-            icon: FieldTimeOutlined,
-            breadcrumb: true,
-            submenu: [],
-          },
-          {
-            key: "due-date-manager-event-based",
-            path: `${APP_PREFIX_PATH}/due-date-manager/event-based`,
-            title: "sidenav.change-due-date-events",
-            icon: CalendarOutlined,
-            breadcrumb: true,
-            submenu: [],
-          },
-        ],
-      },
     ],
   },
 ];
 
+/** PROJECT-ADMIN: same as end users for obligations/analytics, plus team-level items only — not Client/Company settings (company admin). */
 const teamNavTree = [
   ...userNavTree,
-  {
-    key: "client-settings",
-    path: `${APP_PREFIX_PATH}/`,
-    title: "sidenav.client-settings",
-    icon: ScheduleOutlined,
-    breadcrumb: true,
-    submenu: [
-      {
-        key: "company-settings",
-        path: `${APP_PREFIX_PATH}/`,
-        title: "sidenav.company-settings",
-        icon: CloudServerOutlined,
-        breadcrumb: true,
-        submenu: [
-          {
-            key: "team-management",
-            path: `${APP_PREFIX_PATH}/team-management`,
-            title: "sidenav.project-management",
-            icon: ApartmentOutlined,
-            breadcrumb: true,
-            submenu: [],
-          },
-          {
-            key: "cxo-management",
-            path: `${APP_PREFIX_PATH}/cxo-management`,
-            title: "sidenav.cxo-management",
-            icon: AuditOutlined,
-            breadcrumb: true,
-            submenu: [],
-          },
-          {
-            key: "contract-management",
-            path: `${APP_PREFIX_PATH}/contract-management`,
-            title: "sidenav.contract-management",
-            icon: FileTextOutlined,
-            breadcrumb: true,
-            submenu: [],
-          },
-          {
-            key: "obligation-management",
-            path: `${APP_PREFIX_PATH}/obligation-management`,
-            title: "sidenav.obligation-management",
-            icon: UnorderedListOutlined,
-            breadcrumb: true,
-            submenu: [],
-          },
-        ],
-      },
-    ],
-  },
   {
     key: "team-settings",
     path: `${APP_PREFIX_PATH}/`,
@@ -618,6 +545,21 @@ const removeContractAdminRestrictedClientSettingsFromNav = (tree) =>
     })),
   }));
 
+/** Strip Delegation from Obligation Management (contract-admin + custom-user). */
+const removeDelegationFromNavTree = (tree) =>
+  tree.map((menu) => {
+    if (menu.key !== "obligation-management-section") {
+      return menu;
+    }
+    return {
+      ...menu,
+      submenu: (menu.submenu || []).filter((item) => item.key !== "delegation"),
+    };
+  });
+
+const applyDelegationNavPolicy = (tree, effectiveRole) =>
+  isDelegationBlockedForRole(effectiveRole) ? removeDelegationFromNavTree(tree) : tree;
+
 const setLocale = (isLocaleOn, localeKey) =>
   isLocaleOn ? <IntlMessage id={localeKey} /> : localeKey.toString();
 
@@ -658,17 +600,17 @@ const SideNavContent = (props) => {
           : data?.role ?? "USER";
 
     if (effectiveRole === "SUPER-USER") {
-      setnavContent(superUserNavTree);
+      setnavContent(applyDelegationNavPolicy(superUserNavTree, effectiveRole));
     } else if (isCompanyAdminEquivalent(effectiveRole)) {
-      setnavContent(
+      const base =
         isContractAdminEquivalent(effectiveRole)
           ? removeContractAdminRestrictedClientSettingsFromNav(companyNavTree)
-          : companyNavTree
-      );
+          : companyNavTree;
+      setnavContent(applyDelegationNavPolicy(base, effectiveRole));
     } else if (effectiveRole === "PROJECT-ADMIN") {
-      setnavContent(teamNavTree);
+      setnavContent(applyDelegationNavPolicy(teamNavTree, effectiveRole));
     } else {
-      setnavContent(userNavTree);
+      setnavContent(applyDelegationNavPolicy(userNavTree, effectiveRole));
     }
   }, [data, divisionRole, companyRole]);
 
@@ -761,17 +703,17 @@ const TopNavContent = (props) => {
           : data?.role ?? "USER";
 
     if (effectiveRole === "SUPER-USER") {
-      setnavContent(superUserNavTree);
+      setnavContent(applyDelegationNavPolicy(superUserNavTree, effectiveRole));
     } else if (isCompanyAdminEquivalent(effectiveRole)) {
-      setnavContent(
+      const base =
         isContractAdminEquivalent(effectiveRole)
           ? removeContractAdminRestrictedClientSettingsFromNav(companyNavTree)
-          : companyNavTree
-      );
+          : companyNavTree;
+      setnavContent(applyDelegationNavPolicy(base, effectiveRole));
     } else if (effectiveRole === "PROJECT-ADMIN") {
-      setnavContent(teamNavTree);
+      setnavContent(applyDelegationNavPolicy(teamNavTree, effectiveRole));
     } else {
-      setnavContent(userNavTree);
+      setnavContent(applyDelegationNavPolicy(userNavTree, effectiveRole));
     }
   }, [data, divisionRole, companyRole]);
 

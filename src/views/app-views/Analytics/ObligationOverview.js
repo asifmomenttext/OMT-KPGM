@@ -681,32 +681,53 @@ const ObligationOverview = ({
   );
 
   const triggeredChart = useMemo(() => {
+    const labels = ["Event Based", "Time Based"];
+    const normTypeKey = (k) => String(k).toLowerCase().replace(/\s+/g, " ").trim();
+
     if (getStats?.types && typeof getStats.types === "object") {
-      let yes = 0;
+      let eventBased = 0;
+      let timeBased = 0;
       let typeSum = 0;
+      let sawYesNo = false;
+
       Object.entries(getStats.types).forEach(([k, v]) => {
         const n = Number(v) || 0;
         typeSum += n;
-        if (String(k).toLowerCase().replace(/\s+/g, " ").trim() === "event based") {
-          yes += n;
+        const key = normTypeKey(k);
+        if (key === "yes") {
+          eventBased += n;
+          sawYesNo = true;
+        } else if (key === "no") {
+          timeBased += n;
+          sawYesNo = true;
+        } else if (key === "event based") {
+          eventBased += n;
+        } else if (key === "time based") {
+          timeBased += n;
         }
       });
+
+      if (sawYesNo) {
+        if (eventBased === 0 && timeBased === 0) return { labels, series: [0, 0] };
+        return { labels, series: [eventBased, timeBased] };
+      }
+
       const total =
         dashboardMetricsTotal != null && dashboardMetricsTotal >= 0 ? dashboardMetricsTotal : typeSum;
-      const no = Math.max(0, total - yes);
-      if (yes === 0 && no === 0) return { labels: ["Yes", "No"], series: [0, 0] };
-      return { labels: ["Yes", "No"], series: [yes, no] };
+      const derivedTime = Math.max(0, total - eventBased);
+      if (eventBased === 0 && derivedTime === 0) return { labels, series: [0, 0] };
+      return { labels, series: [eventBased, derivedTime] };
     }
-    let yes = 0;
-    let no = 0;
+
+    let eventBased = 0;
+    let timeBased = 0;
     rows.forEach((row) => {
-      const isEventBased = String(row?.types || "").toLowerCase().trim() === "event based";
-      const hasApprovedOn = row?.approved_on != null && String(row.approved_on).trim() !== "";
-      if (isEventBased || hasApprovedOn) yes += 1;
-      else no += 1;
+      const t = normTypeKey(row?.types || "");
+      if (t === "yes" || t === "event based") eventBased += 1;
+      else timeBased += 1;
     });
-    if (yes === 0 && no === 0) return { labels: ["Yes", "No"], series: [0, 0] };
-    return { labels: ["Yes", "No"], series: [yes, no] };
+    if (eventBased === 0 && timeBased === 0) return { labels, series: [0, 0] };
+    return { labels, series: [eventBased, timeBased] };
   }, [rows, getStats, dashboardMetricsTotal]);
 
   const stakeholderChart = useMemo(() => {
@@ -778,86 +799,37 @@ const ObligationOverview = ({
     return { labels, series };
   }, [rows, getStats]);
 
-  /** One bar per unique contract: total obligation row count (no category split / stacking). */
+  /** Contract wise category: `getStats.contract_category` keys = category title, values = count. */
   const contractWiseCategoryChart = useMemo(() => {
-    const displayNameOf = (row) => {
-      const raw =
-        row?.contract_title ??
-        row?.c_title ??
-        row?.contract_name ??
-        row?.contract_code ??
-        row?.c_code ??
-        "";
-      const s = String(raw).trim();
-      return s || "Unknown contract";
-    };
-
-    const contractIdOf = (row) => {
-      const candidates = [
-        row?.contract_id,
-        row?.contractId,
-        row?.c_id,
-        row?.cid,
-        row?.contract?.id,
-        row?.contract_meta?.id,
-        row?.c_meta?.id,
-      ];
-      for (let i = 0; i < candidates.length; i += 1) {
-        const v = candidates[i];
-        if (v != null && String(v).trim() !== "") return String(v).trim();
-      }
-      return null;
-    };
-
-    const normalizeLabelKey = (s) =>
-      String(s || "")
-        .trim()
-        .toLowerCase()
-        .replace(/\s+/g, " ");
-
-    /** stableKey -> { label, count } */
-    const buckets = {};
-    rows.forEach((row) => {
-      const id = contractIdOf(row);
-      const label = displayNameOf(row);
-      const stableKey = id != null ? `id:${id}` : `lbl:${normalizeLabelKey(label)}`;
-      if (!buckets[stableKey]) {
-        buckets[stableKey] = { label, count: 0 };
-      } else {
-        const cur = buckets[stableKey].label;
-        const isUnknown = !cur || cur === "Unknown contract";
-        const nextIsBetter = label && label !== "Unknown contract" && isUnknown;
-        if (nextIsBetter) buckets[stableKey].label = label;
-      }
-      buckets[stableKey].count += 1;
-    });
-
-    const stableKeys = Object.keys(buckets);
-    if (stableKeys.length === 0) {
+    const MAX_BARS = 8;
+    const barsFromCategoryMap = (obj) => {
+      if (obj == null || typeof obj !== "object") return null;
+      const entries = Object.entries(obj).filter(([k]) => String(k).trim() !== "");
+      if (entries.length === 0) return null;
+      const sorted = entries
+        .map(([label, v]) => ({ label, count: Math.round(Number(v)) || 0 }))
+        .filter((x) => x.count > 0)
+        .sort((a, b) => b.count - a.count)
+        .slice(0, MAX_BARS);
+      if (sorted.length === 0) return null;
       return {
-        contractLabels: [],
-        counts: [],
+        contractLabels: sorted.map(({ label }) =>
+          label.length > 36 ? `${label.slice(0, 34)}…` : label
+        ),
+        counts: sorted.map(({ count }) => count),
       };
-    }
+    };
 
-    const MAX_CONTRACTS = 8;
-    const topContracts = stableKeys
-      .map((stableKey) => ({
-        stableKey,
-        label: buckets[stableKey].label,
-        count: buckets[stableKey].count,
-      }))
-      .sort((a, b) => b.count - a.count)
-      .slice(0, MAX_CONTRACTS);
+    const fromStats = barsFromCategoryMap(getStats?.contract_category);
+    if (fromStats) return fromStats;
 
-    const contractLabels = topContracts.map(({ label }) =>
-      label.length > 36 ? `${label.slice(0, 34)}…` : label
-    );
-
-    const counts = topContracts.map(({ count }) => Math.round(Number(count) || 0));
-
-    return { contractLabels, counts };
-  }, [rows]);
+    const counts = {};
+    rows.forEach((row) => {
+      const k = String(row?.contract_category ?? "").trim() || "Others";
+      counts[k] = (counts[k] || 0) + 1;
+    });
+    return barsFromCategoryMap(counts) ?? { contractLabels: [], counts: [] };
+  }, [rows, getStats]);
 
   const chartHasData = useMemo(
     () => ({
@@ -1151,7 +1123,7 @@ const ObligationOverview = ({
                     legend: { position: "bottom" },
                     dataLabels: { enabled: false },
                     chart: { toolbar: { show: false } },
-                    /* Yes = emerald, No = indigo — distinct, readable on white */
+                    /* Event Based = emerald, Time Based = indigo */
                     colors: ["#10b981", "#6366f1"],
                     stroke: { width: 2, colors: ["#fff"] },
                     plotOptions: {

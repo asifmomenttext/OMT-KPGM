@@ -5,6 +5,8 @@ import { APP_LANDING_PATH, APP_PREFIX_PATH } from "../../configs/AppConfig";
 import {
   isCompanyAdminEquivalent,
   isContractAdminEquivalent,
+  isDelegationBlockedForRole,
+  isSuperUser,
 } from "../../utils/roleUtils";
 import PropTypes from "prop-types";
 import { connect } from "react-redux";
@@ -18,6 +20,11 @@ const LazyContractManagement = lazy(() => import("./ContractManagement"));
 const LazyContractManagementForm = lazy(() => import("./ContractManagement/Form"));
 const LazyAuditorManagement = lazy(() => import("./AuditorManagement"));
 const LazyTeamManagement = lazy(() => import("./project"));
+const LazyDueDateManagerWithTabs = lazy(() => import("./DueDateManager/DueDateManagerWithTabs"));
+const LazyDueDateInstanceView = lazy(() => import("./DueDateManager/InstanceView"));
+const LazyDelegation = lazy(() => import("./Delegation"));
+
+const dueDateManagerRouteAllowed = () => isSuperUser(localStorage.getItem("role"));
 
 export const AppViews = ({
   isAuthenticated,
@@ -191,17 +198,39 @@ export const AppViews = ({
         />
         <Route
           path={`${APP_PREFIX_PATH}/due-date-manager/instances/:type/:teamObligationId`}
-          component={lazy(() =>
-            import(`./DueDateManager/InstanceView`)
-          )}
+          render={(routeProps) =>
+            dueDateManagerRouteAllowed() ? (
+              <Suspense fallback={<Loading cover="content" />}>
+                <LazyDueDateInstanceView {...routeProps} />
+              </Suspense>
+            ) : (
+              <Redirect to={APP_LANDING_PATH} />
+            )
+          }
         />
         <Route
           path={`${APP_PREFIX_PATH}/due-date-manager/:type`}
-          component={lazy(() => import(`./DueDateManager/DueDateManagerWithTabs`))}
+          render={(routeProps) =>
+            dueDateManagerRouteAllowed() ? (
+              <Suspense fallback={<Loading cover="content" />}>
+                <LazyDueDateManagerWithTabs {...routeProps} />
+              </Suspense>
+            ) : (
+              <Redirect to={APP_LANDING_PATH} />
+            )
+          }
         />
         <Route
           path={`${APP_PREFIX_PATH}/delegation/:type`}
-          component={lazy(() => import(`./Delegation`))}
+          render={(routeProps) =>
+            isDelegationBlockedForRole(localStorage.getItem("role")) ? (
+              <Redirect to={APP_LANDING_PATH} />
+            ) : (
+              <Suspense fallback={<Loading cover="content" />}>
+                <LazyDelegation {...routeProps} />
+              </Suspense>
+            )
+          }
         />
         <Route
           path={`${APP_PREFIX_PATH}/instance-obligation`}

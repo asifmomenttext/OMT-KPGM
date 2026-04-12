@@ -38,7 +38,29 @@ const CATEGORIES = [
 ];
 const PRIORITY_OPTIONS = ["High", "Medium", "Low"];
 const RESPONSIBILITY_OPTIONS = ["Client", "Supplier", "Both - Client & Supplier"];
-const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+const MONTHS = [
+  { value: 1, label: "January" },
+  { value: 2, label: "February" },
+  { value: 3, label: "March" },
+  { value: 4, label: "April" },
+  { value: 5, label: "May" },
+  { value: 6, label: "June" },
+  { value: 7, label: "July" },
+  { value: 8, label: "August" },
+  { value: 9, label: "September" },
+  { value: 10, label: "October" },
+  { value: 11, label: "November" },
+  { value: 12, label: "December" },
+];
+const WEEK_DAYS = [
+  { value: 1, label: "Monday" },
+  { value: 2, label: "Tuesday" },
+  { value: 3, label: "Wednesday" },
+  { value: 4, label: "Thursday" },
+  { value: 5, label: "Friday" },
+  { value: 6, label: "Saturday" },
+  { value: 7, label: "Sunday" },
+];
 const TYPES_TIME_BASED = "Time Based";
 const TYPES_EVENT_BASED = "Event Based";
 const TIME_BASED_FREQUENCY_OPTIONS = FREQUENCY_OPTIONS.filter((opt) => opt !== "One time");
@@ -433,10 +455,11 @@ const ObligationForm = ({
               </Col>
             </Row>
 
-            <Form.Item noStyle shouldUpdate={(prev, curr) => prev.types !== curr.types}>
+            <Form.Item noStyle shouldUpdate={(prev, curr) => prev.types !== curr.types || prev.frequency !== curr.frequency}>
               {({ getFieldValue }) => {
                 const types = getFieldValue("types");
                 const isTimeBased = types === TYPES_TIME_BASED;
+                const isWeekly = String(getFieldValue("frequency") || "").trim().toLowerCase() === "weekly";
                 return (
                   <div className="border rounded p-3 mb-3">
                     <Row gutter={16}>
@@ -469,7 +492,7 @@ const ObligationForm = ({
                           name="days"
                           label="Days"
                           required={isTimeBased}
-                          dependencies={["types"]}
+                          dependencies={["types", "frequency"]}
                           rules={[
                             {
                               validator: (_, value) => {
@@ -482,7 +505,17 @@ const ObligationForm = ({
                             },
                           ]}
                         >
-                          <InputNumber min={0} style={{ width: "100%" }} placeholder="Days" />
+                          {isWeekly ? (
+                            <Select placeholder="Select week day" allowClear>
+                              {WEEK_DAYS.map((d) => (
+                                <Option key={d.value} value={d.value}>
+                                  {d.label}
+                                </Option>
+                              ))}
+                            </Select>
+                          ) : (
+                            <InputNumber min={0} style={{ width: "100%" }} placeholder="Days" />
+                          )}
                         </Form.Item>
                       </Col>
                       <Col xs={24} sm={12} md={6}>
@@ -505,8 +538,8 @@ const ObligationForm = ({
                         >
                           <Select placeholder="Select month" allowClear>
                             {MONTHS.map((m) => (
-                              <Option key={m} value={m}>
-                                {m}
+                              <Option key={m.value} value={m.value}>
+                                {m.label}
                               </Option>
                             ))}
                           </Select>

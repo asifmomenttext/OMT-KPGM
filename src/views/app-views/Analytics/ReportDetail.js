@@ -100,6 +100,7 @@ const ReportDetail = ({ isAuthenticated, authLoading }) => {
   const roleRaw = localStorage.getItem("role") || "";
   const normalizedRole = roleRaw.toUpperCase().replace(/[-_]/g, " ").replace(/\s+/g, " ").trim();
   const isSuperUser = normalizedRole === "SUPER USER";
+  const isUserRole = normalizedRole === "USER";
 
   const isStatus = reportType === "status";
   const isPriority = reportType === "priority";
@@ -108,11 +109,17 @@ const ReportDetail = ({ isAuthenticated, authLoading }) => {
   const isUserLogin = reportType === "user-login";
   const isAudit = reportType === "audit";
   const canAccessUserLogin = !isUserLogin || isSuperUser;
+  const canAccessAudit = !isAudit || !isUserRole;
   const validType = isStatus || isPriority || isFrequency || isComprehensive || isUserLogin || isAudit;
 
   const loadData = useCallback(() => {
     if (!validType || !isAuthenticated || !companyId) {
       setData([]);
+      return;
+    }
+    if (isAudit && isUserRole) {
+      setData([]);
+      setTotal(0);
       return;
     }
     if (isUserLogin && !teamId) {
@@ -252,6 +259,7 @@ const ReportDetail = ({ isAuthenticated, authLoading }) => {
     isFrequency,
     isUserLogin,
     isAudit,
+    isUserRole,
     form,
   ]);
 
@@ -362,6 +370,10 @@ const ReportDetail = ({ isAuthenticated, authLoading }) => {
   }, [isAuthenticated, companyId, teamId, form, pollTaskAndDownload]);
 
   const handleDownloadAudit = useCallback(async () => {
+    if (isUserRole) {
+      message.warning("You do not have access to this report.");
+      return;
+    }
     if (!isAuthenticated || !companyId) {
       message.warning("Select company from header.");
       return;
@@ -404,7 +416,7 @@ const ReportDetail = ({ isAuthenticated, authLoading }) => {
       "audit",
       `audit-log-${moment().format("YYYY-MM-DD")}.xlsx`
     );
-  }, [isAuthenticated, companyId, form, pollTaskAndDownload]);
+  }, [isAuthenticated, companyId, form, pollTaskAndDownload, isUserRole]);
 
   const handleDownload = useCallback(async () => {
     if (!validType || !isAuthenticated || !companyId || !teamId) {
@@ -522,10 +534,11 @@ const ReportDetail = ({ isAuthenticated, authLoading }) => {
   useEffect(() => {
     if (!validType || !isAuthenticated || !companyId) return;
     if (isUserLogin && !teamId) return;
+    if (isAudit && isUserRole) return;
     loadData();
-  }, [validType, isAuthenticated, companyId, teamId, isUserLogin, loadData]);
+  }, [validType, isAuthenticated, companyId, teamId, isUserLogin, isAudit, isUserRole, loadData]);
 
-  if (!validType || !canAccessUserLogin) {
+  if (!validType || !canAccessUserLogin || !canAccessAudit) {
     history.replace(`${APP_PREFIX_PATH}/analytics/reports`);
     return null;
   }

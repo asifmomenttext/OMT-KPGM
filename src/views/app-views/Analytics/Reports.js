@@ -50,7 +50,12 @@ const AnalyticsReports = ({ isAuthenticated, authLoading }) => {
   const roleRaw = localStorage.getItem("role") || "";
   const normalizedRole = roleRaw.toUpperCase().replace(/[-_]/g, " ").replace(/\s+/g, " ").trim();
   const isSuperUser = normalizedRole === "SUPER USER";
-  const visibleCards = REPORT_CARDS.filter((card) => card.key !== "user-login" || isSuperUser);
+  const isUserRole = normalizedRole === "USER";
+  const visibleCards = REPORT_CARDS.filter((card) => {
+    if (card.key === "user-login" && !isSuperUser) return false;
+    if (card.key === "audit" && isUserRole) return false;
+    return true;
+  });
 
   if (!isAuthenticated && !authLoading) return null;
 

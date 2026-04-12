@@ -98,6 +98,8 @@ const InstanceObligationTask = ({ isAuthenticated, authLoading }) => {
   const teamId = localStorage.getItem("team_selected_id");
 
   const loadedMonthRef = useRef(null);
+  /** Prevents duplicate list-instance-obligation calls when useEffect and Calendar onSelect both fire for the same month. */
+  const inFlightMonthKeyRef = useRef(null);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -114,7 +116,14 @@ const InstanceObligationTask = ({ isAuthenticated, authLoading }) => {
   const loadData = useCallback((targetDate) => {
     if (!isAuthenticated || !companyId || !teamId) return;
     const target = targetDate && typeof targetDate.clone === "function" ? targetDate.clone() : moment();
-    const startDate = target.clone().startOf("month").format("DD-MM-YYYY");
+    const monthStart = target.clone().startOf("month");
+    const monthKey = monthStart.format("YYYY-MM");
+    if (inFlightMonthKeyRef.current === monthKey) {
+      return;
+    }
+    inFlightMonthKeyRef.current = monthKey;
+
+    const startDate = monthStart.format("DD-MM-YYYY");
     const endDate = target.clone().endOf("month").format("DD-MM-YYYY");
     setLoading(true);
     listInstanceObligationFunc({
@@ -125,21 +134,27 @@ const InstanceObligationTask = ({ isAuthenticated, authLoading }) => {
     })
       .then((res) => {
         if (!isMountedRef.current) return;
-        setLoading(false);
         const payload = res?.data;
         if (payload?.statuscode === 200) {
           const arr = Array.isArray(payload?.data) ? payload.data : [];
           setRawData(arr);
-          loadedMonthRef.current = target.clone().startOf("month");
+          loadedMonthRef.current = monthStart;
         } else {
           setRawData([]);
         }
       })
       .catch(() => {
         if (!isMountedRef.current) return;
-        setLoading(false);
         setRawData([]);
         message.error("Failed to load data.");
+      })
+      .finally(() => {
+        if (inFlightMonthKeyRef.current === monthKey) {
+          inFlightMonthKeyRef.current = null;
+        }
+        if (isMountedRef.current) {
+          setLoading(false);
+        }
       });
   }, [isAuthenticated, companyId, teamId]);
 
@@ -193,25 +208,23 @@ const InstanceObligationTask = ({ isAuthenticated, authLoading }) => {
       const cellMoment = moment(valueStr, "DD MMMM YYYY", true);
       if (!cellMoment.isValid()) return listData;
       calendarList.forEach((elm) => {
-        const hasMatch =
-          elm.event &&
-          elm.event.some((item) => {
-            const m = parseDueDate(item.due_date ?? item.dueDate);
-            return m && m.isValid() && m.isSame(cellMoment, "day");
-          });
-        if (hasMatch && elm.event) {
-          elm.event.forEach((item) => {
-            const status = getEffectiveStatus(item);
-            listData.completed += (status === "Completed" ? 1 : 0) || (item?.complied_before_due_date ? 1 : 0) || (item?.complied_after_due_date ? 1 : 0);
-            listData.inactive += item?.not_complied ?? (status === "Inactive" ? 1 : 0);
-            listData.over_due += item?.over_due ?? (status === "Over Due" ? 1 : 0);
-            listData.due += item?.due ?? (status === "Due" ? 1 : 0);
-            listData.in_progress += item?.in_progress ?? (status === "In Progress" ? 1 : 0);
-            listData.not_yet_due += item?.not_yet_due ?? (status === "Not Yet Due" ? 1 : 0);
-            listData.archived += item?.not_applicable ?? (status === "Archived" ? 1 : 0);
-            listData.draft += item?.delayed_complied ?? (status === "Draft" ? 1 : 0);
-          });
-        }
+        if (!elm.event?.length) return;
+        elm.event.forEach((item) => {
+          const m = parseDueDate(item.due_date ?? item.dueDate);
+          if (!m || !m.isValid() || !m.isSame(cellMoment, "day")) return;
+          /* One obligation → one sidebar bucket (getDisplayStatus). Cell icons used to
+           * increment every flag (e.g. over_due AND due), so one row could show two icons
+           * but only one left-panel group — now counts match the panel. */
+          const display = getDisplayStatus(item);
+          if (display === "Completed") listData.completed += 1;
+          else if (display === "Inactive") listData.inactive += 1;
+          else if (display === "Over Due") listData.over_due += 1;
+          else if (display === "Due") listData.due += 1;
+          else if (display === "In Progress") listData.in_progress += 1;
+          else if (display === "Not Yet Due") listData.not_yet_due += 1;
+          else if (display === "Archived") listData.archived += 1;
+          else if (display === "Draft") listData.draft += 1;
+        });
       });
       return listData;
     },

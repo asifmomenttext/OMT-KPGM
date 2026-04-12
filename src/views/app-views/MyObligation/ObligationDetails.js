@@ -38,7 +38,7 @@ import {
   getDownloadUrlFunc,
 } from "../../../apis/dashboard/operations";
 import { BACKEND_URL_2 } from "../../../actions/types";
-import { isContractAdminEquivalent } from "../../../utils/roleUtils";
+import { isContractAdminEquivalent, isCompanyAdminEquivalent } from "../../../utils/roleUtils";
 import DocView from "./DocView";
 
 const { TextArea } = Input;
@@ -94,10 +94,27 @@ const normalizeApprovalState = (v) => {
   return null;
 };
 
+/** Backend may return audit_status as bool, 0/1, or strings like "Approved" / "Rejected". */
+const isAuditDecisionRecorded = (v) => {
+  if (v === undefined || v === null || v === "") return false;
+  if (typeof v === "boolean") return true;
+  if (typeof v === "number") return v === 0 || v === 1;
+  const t = String(v).toLowerCase().trim();
+  if (t === "true" || t === "false" || t === "1" || t === "0") return true;
+  if (t === "approved" || t === "rejected" || t === "yes" || t === "no") return true;
+  return false;
+};
+
 /** Detail API often returns role "auditor" for logged-in contract admins; Escalator 1 gate must use session role too. */
 const isContractAdminAuditorContext = (instanceRole) =>
   isContractAdminEquivalent(instanceRole) ||
   isContractAdminEquivalent(localStorage.getItem("role"));
+
+const normalizeRoleKey = (r) => String(r ?? "").toLowerCase().replace(/[-_\s]/g, "");
+
+/** Company / contract admin viewing an instance outside Approvals should audit, not see Escalator 1 approve/reject. */
+const shouldTreatCompanyAdminAsAuditorNotEsc1 = (roleContext) =>
+  isCompanyAdminEquivalent(localStorage.getItem("role")) && roleContext !== "escalator1";
 
 const leftColumns = [
   {
@@ -204,31 +221,34 @@ const ObligationDetails = ({ taskId, reportNumber, types, instanceRow, setshow, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [taskId, reportNumber]);
 
-  // KCRA pattern: derive role flags from currentUser (API role) or fallback to instanceRow vs user_id. CONTRACT ADMIN gets auditor functionality.
+  // KCRA pattern: role flags from API `currentUser`, else explicit `roleContext` only. No guessing from owner/esc IDs when role is "".
   useEffect(() => {
-    const ru = currentUser != null && String(currentUser).trim() !== "" ? String(currentUser).toLowerCase() : "";
-    if (ru) {
-      setIsOwner(ru === "owner");
-      setIsEsc1(ru === "escalator1");
-      setIsEsc2(ru === "escalator2" || ru === "escalator3");
-      setIsAuditor(ru === "auditor" || ru === "contract admin");
+    const gateAuditor = shouldTreatCompanyAdminAsAuditorNotEsc1(roleContext);
+    const ruRaw = currentUser != null && String(currentUser).trim() !== "" ? String(currentUser) : "";
+    const ruKey = normalizeRoleKey(ruRaw);
+    const ctxKey = normalizeRoleKey(roleContext || "");
+
+    const applyRoleKey = (key) => {
+      const ruIsEsc1 = key === "escalator1";
+      setIsOwner(key === "owner");
+      setIsEsc1(ruIsEsc1 && !gateAuditor);
+      setIsEsc2(key === "escalator2" || key === "escalator3");
+      setIsAuditor(
+        key === "auditor" || key === "contractadmin" || (gateAuditor && ruIsEsc1)
+      );
+    };
+
+    if (ruKey) {
+      applyRoleKey(ruKey);
+    } else if (ctxKey) {
+      applyRoleKey(ctxKey);
     } else {
-      const loggedUserId = localStorage.getItem("user_id");
-      if (loggedUserId) {
-        const uid = parseInt(loggedUserId, 10);
-        const row = instanceRow ?? {};
-        setIsOwner(row.owner_id === uid);
-        setIsEsc1(row.esc1_id === uid);
-        setIsEsc2(row.esc2_id === uid || row.esc3_id === uid);
-        setIsAuditor(false);
-      } else {
-        setIsOwner(false);
-        setIsEsc1(false);
-        setIsEsc2(false);
-        setIsAuditor(false);
-      }
+      setIsOwner(false);
+      setIsEsc1(false);
+      setIsEsc2(false);
+      setIsAuditor(false);
     }
-  }, [currentUser, instanceRow]);
+  }, [currentUser, roleContext]);
 
   const fetchData = async () => {
     setDetailLoading(true);
@@ -246,7 +266,18 @@ const ObligationDetails = ({ taskId, reportNumber, types, instanceRow, setshow, 
     const roleFromApi = (detail?.role ?? detail?.overview?.role ?? s?.role) != null && String(detail?.role ?? detail?.overview?.role ?? s?.role).trim() !== ""
       ? String(detail?.role ?? detail?.overview?.role ?? s?.role).trim()
       : "";
-    const effectiveRole = roleFromApi || roleContext || "";
+    const roleFromRow =
+      instanceRow?.role != null && String(instanceRow.role).trim() !== ""
+        ? String(instanceRow.role).trim()
+        : "";
+    /* Saved/detail often send role: "" while the queue row still has the real role — prefer row before roleContext. */
+    let effectiveRole = roleFromApi || roleFromRow || roleContext || "";
+    if (
+      shouldTreatCompanyAdminAsAuditorNotEsc1(roleContext) &&
+      normalizeRoleKey(effectiveRole) === "escalator1"
+    ) {
+      effectiveRole = "contract admin";
+    }
     setCurrentUser(effectiveRole);
 
     const overviewFlat =
@@ -258,6 +289,9 @@ const ObligationDetails = ({ taskId, reportNumber, types, instanceRow, setshow, 
       ...overviewFlat,
       ...(s ?? {}),
     };
+    if (roleFromRow && (!mergedForPopulate.role || String(mergedForPopulate.role).trim() === "")) {
+      mergedForPopulate.role = roleFromRow;
+    }
 
     if (s) {
       setSavedData(s);
@@ -420,7 +454,11 @@ const ObligationDetails = ({ taskId, reportNumber, types, instanceRow, setshow, 
       const m = moment(s.obligation_date, ["DD-MM-YYYY", "YYYY-MM-DD"], true);
       setCompliedDate(m.isValid() ? m : null);
     }
-    setApprovalState(normalizeApprovalState(s?.approval ?? s?.approval_status));
+    const apiApproval = normalizeApprovalState(s?.approval ?? s?.approval_status);
+    /* Show only what the API sends for approval / approval_status — do not infer from workflow logs. */
+    setApprovalState(
+      apiApproval === true ? true : apiApproval === false ? false : null
+    );
     setAuditStatus(s?.audit_status ?? null);
     setTagState([s?.work_flow || "", s?.color || ""]);
     if (s?.files && Array.isArray(s.files)) {
@@ -450,18 +488,25 @@ const ObligationDetails = ({ taskId, reportNumber, types, instanceRow, setshow, 
     // KCRA-aligned: draftVal by role (owner: sm[2] draft/rejected; escalator1: sm[1] draft; auditor: sm[1] not null)
     const sm = s?.status_management ?? {};
     const roleLower = (effectiveRoleArg != null ? String(effectiveRoleArg) : "").toLowerCase().trim();
+    const esc1Approved = apiApproval === true;
     let canEdit = false;
-    if (roleLower === "escalator1") {
-      if (sm["1"] != null && String(sm["1"]).toLowerCase() === "draft") canEdit = true;
+    if (!roleLower) {
+      // API returned no role and no roleContext — never open owner/esc/auditor edit paths from status_management alone.
+      canEdit = false;
+    } else if (roleLower === "escalator1") {
+      const auditDone = isAuditDecisionRecorded(s?.audit_status);
+      if (
+        !esc1Approved &&
+        !auditDone &&
+        sm["1"] != null &&
+        String(sm["1"]).toLowerCase() === "draft"
+      ) {
+        canEdit = true;
+      }
     } else if (roleLower === "auditor" || roleLower === "contract admin") {
       // Freeze auditor UI after Approve/Reject is recorded (no radios, no Save/Submit).
       const rawAudit = s?.audit_status;
-      const auditorDecided =
-        rawAudit === true ||
-        rawAudit === false ||
-        rawAudit === "true" ||
-        rawAudit === "false";
-      const esc1Approved = normalizeApprovalState(s?.approval ?? s?.approval_status) === true;
+      const auditorDecided = isAuditDecisionRecorded(rawAudit);
       const baseAuditorEditable =
         sm["1"] != null && sm["1"] !== undefined && !auditorDecided;
       // Contract admin (session or instance role) may audit only after Escalator 1 has approved (approval === true).
@@ -940,7 +985,14 @@ const ObligationDetails = ({ taskId, reportNumber, types, instanceRow, setshow, 
                   key: "workflow",
                   id: "Workflow",
                   desc: (() => {
-                    if ((isOwner || isEsc1 || isEsc2 || isAuditor) && draftVal) {
+                    const workflowRemarkLocked =
+                      (isEsc1 && approvalState === true) ||
+                      (isAuditor && canAudit && isAuditDecisionRecorded(auditStatus));
+                    if (
+                      (isOwner || isEsc1 || isEsc2 || isAuditor) &&
+                      draftVal &&
+                      !workflowRemarkLocked
+                    ) {
                       return (
                         <>
                           <TextArea
@@ -984,11 +1036,11 @@ const ObligationDetails = ({ taskId, reportNumber, types, instanceRow, setshow, 
                     );
                   })(),
                 },
-                // Approval Status
+                // Approval Status — Esc1 only: radios while draftVal true (sm[1] draft, no Esc1 approval yet, auditor not finished).
                 {
                   key: "approval",
                   id: "Approval Status",
-                  desc: isEsc1 && draftVal ? (
+                  desc: isEsc1 && draftVal && !isAuditDecisionRecorded(auditStatus) ? (
                     <Radio.Group
                       onChange={(e) => {
                         const v = e.target.value;
