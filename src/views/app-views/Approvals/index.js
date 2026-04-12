@@ -301,7 +301,7 @@ const ApprovalsTable = ({
       render: (v) => <CellWithEllipsis>{toDisplayText(v)}</CellWithEllipsis>,
     },
     {
-      title: "Escalator 1",
+      title: "Approver",
       key: "escalator1",
       width: 140,
       ellipsis: true,

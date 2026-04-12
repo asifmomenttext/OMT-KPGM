@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Button,
   Card,
@@ -26,6 +26,7 @@ import {
 import { BACKEND_URL_2 } from "../../../actions/types";
 import { FREQUENCY_OPTIONS } from "../../../configs/FrequencyOptions";
 import { APP_PREFIX_PATH } from "../../../configs/AppConfig";
+import { normalizeRoleString } from "../../../utils/roleUtils";
 
 const { RangePicker } = DatePicker;
 const { Option } = Select;
@@ -94,11 +95,16 @@ const ReportDetail = ({ isAuthenticated, authLoading }) => {
   const [downloading, setDownloading] = useState(false);
   const [data, setData] = useState([]);
   const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const pageRef = useRef(1);
+  useEffect(() => {
+    pageRef.current = page;
+  }, [page]);
 
   const companyId = parseInt(localStorage.getItem("company_selected"), 10);
   const teamId = localStorage.getItem("team_selected_id");
   const roleRaw = localStorage.getItem("role") || "";
-  const normalizedRole = roleRaw.toUpperCase().replace(/[-_]/g, " ").replace(/\s+/g, " ").trim();
+  const normalizedRole = normalizeRoleString(roleRaw);
   const isSuperUser = normalizedRole === "SUPER USER";
   const isUserRole = normalizedRole === "USER";
 
@@ -112,7 +118,8 @@ const ReportDetail = ({ isAuthenticated, authLoading }) => {
   const canAccessAudit = !isAudit || !isUserRole;
   const validType = isStatus || isPriority || isFrequency || isComprehensive || isUserLogin || isAudit;
 
-  const loadData = useCallback(() => {
+  const loadData = useCallback(
+    (pageOverride) => {
     if (!validType || !isAuthenticated || !companyId) {
       setData([]);
       return;
@@ -148,7 +155,10 @@ const ReportDetail = ({ isAuthenticated, authLoading }) => {
             const raw = res.data;
             const arr = Array.isArray(raw?.data) ? raw.data : Array.isArray(raw) ? raw : [];
             setData(arr);
-            setTotal(arr.length);
+            const apiTotal = Number(raw?.total ?? raw?.Total ?? raw?.count);
+            setTotal(
+              Number.isFinite(apiTotal) && apiTotal >= 0 ? apiTotal : arr.length
+            );
           } else {
             setData([]);
             setTotal(0);
@@ -203,11 +213,17 @@ const ReportDetail = ({ isAuthenticated, authLoading }) => {
       setData([]);
       return;
     }
+    const obligationPage =
+      typeof pageOverride === "number" && pageOverride >= 1
+        ? pageOverride
+        : pageRef.current;
+    const fromId = (obligationPage - 1) * DEFAULT_PAGE_SIZE;
+    const toId = obligationPage * DEFAULT_PAGE_SIZE;
     const payload = {
       company: companyId,
       team: parseInt(teamId, 10),
-      from_id: 0,
-      to_id: DEFAULT_PAGE_SIZE,
+      from_id: fromId,
+      to_id: toId,
       start_date,
       end_date,
     };
@@ -236,7 +252,10 @@ const ReportDetail = ({ isAuthenticated, authLoading }) => {
             return true;
           });
           setData(deduped);
-          setTotal(deduped.length);
+          const apiTotal = Number(raw?.total ?? raw?.Total ?? raw?.count);
+          setTotal(
+            Number.isFinite(apiTotal) && apiTotal >= 0 ? apiTotal : deduped.length
+          );
         } else {
           setData([]);
           setTotal(0);
@@ -248,7 +267,8 @@ const ReportDetail = ({ isAuthenticated, authLoading }) => {
         setTotal(0);
       })
       .finally(() => setLoading(false));
-  }, [
+  },
+  [
     validType,
     isAuthenticated,
     companyId,
@@ -261,7 +281,8 @@ const ReportDetail = ({ isAuthenticated, authLoading }) => {
     isAudit,
     isUserRole,
     form,
-  ]);
+  ]
+  );
 
   const pollTaskAndDownload = useCallback((tracking_id, task_type, fileKey, downloadFilename) => {
     const pollPayload = {
@@ -535,8 +556,28 @@ const ReportDetail = ({ isAuthenticated, authLoading }) => {
     if (!validType || !isAuthenticated || !companyId) return;
     if (isUserLogin && !teamId) return;
     if (isAudit && isUserRole) return;
+    const isObligationReport =
+      isStatus || isPriority || isFrequency || isComprehensive;
+    if (isObligationReport) {
+      setPage(1);
+      loadData(1);
+      return;
+    }
     loadData();
-  }, [validType, isAuthenticated, companyId, teamId, isUserLogin, isAudit, isUserRole, loadData]);
+  }, [
+    validType,
+    isAuthenticated,
+    companyId,
+    teamId,
+    isUserLogin,
+    isAudit,
+    isUserRole,
+    loadData,
+    isStatus,
+    isPriority,
+    isFrequency,
+    isComprehensive,
+  ]);
 
   if (!validType || !canAccessUserLogin || !canAccessAudit) {
     history.replace(`${APP_PREFIX_PATH}/analytics/reports`);
@@ -679,7 +720,19 @@ const ReportDetail = ({ isAuthenticated, authLoading }) => {
                 </Form.Item>
               )}
               <Form.Item style={{ marginBottom: 0 }}>
-              <Button type="primary" onClick={loadData}>Apply</Button>
+              <Button
+                type="primary"
+                onClick={() => {
+                  if (isUserLogin || isAudit) {
+                    loadData();
+                    return;
+                  }
+                  setPage(1);
+                  loadData(1);
+                }}
+              >
+                Apply
+              </Button>
             </Form.Item>
             </Form>
           </div>
@@ -697,13 +750,24 @@ const ReportDetail = ({ isAuthenticated, authLoading }) => {
           <Card bordered bodyStyle={{ padding: 0 }}>
             <Table
               size="small"
-              rowKey={(r) => `report-${r.report_number ?? r.id ?? r.task_id ?? ""}-${r.obligation_id ?? ""}-${r.contract_id ?? ""}`}
+              rowKey={(r, idx) =>
+                `report-${r.report_number ?? r.id ?? r.task_id ?? ""}-${r.obligation_id ?? ""}-${r.contract_id ?? ""}-${idx}`
+              }
               columns={columns}
               dataSource={data ?? []}
               pagination={{
+                current: isStatus || isPriority || isFrequency || isComprehensive ? page : undefined,
                 pageSize: DEFAULT_PAGE_SIZE,
                 total,
                 showSizeChanger: false,
+                ...(isStatus || isPriority || isFrequency || isComprehensive
+                  ? {
+                      onChange: (p) => {
+                        setPage(p);
+                        loadData(p);
+                      },
+                    }
+                  : {}),
                 showTotal: (t, range) =>
                   range[0] && range[1] ? `${range[0]}-${range[1]} of ${t} items` : `${t} items`,
               }}

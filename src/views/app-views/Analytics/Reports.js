@@ -11,6 +11,7 @@ import {
 import { useHistory } from "react-router-dom";
 import { connect } from "react-redux";
 import { APP_PREFIX_PATH } from "../../../configs/AppConfig";
+import { normalizeRoleString } from "../../../utils/roleUtils";
 
 const REPORT_CARDS = [
   {
@@ -48,8 +49,9 @@ const REPORT_CARDS = [
 const AnalyticsReports = ({ isAuthenticated, authLoading }) => {
   const history = useHistory();
   const roleRaw = localStorage.getItem("role") || "";
-  const normalizedRole = roleRaw.toUpperCase().replace(/[-_]/g, " ").replace(/\s+/g, " ").trim();
+  const normalizedRole = normalizeRoleString(roleRaw);
   const isSuperUser = normalizedRole === "SUPER USER";
+  /** Plain USER (check-token) must not see Audit Report — not CUSTOM USER unless same token. */
   const isUserRole = normalizedRole === "USER";
   const visibleCards = REPORT_CARDS.filter((card) => {
     if (card.key === "user-login" && !isSuperUser) return false;

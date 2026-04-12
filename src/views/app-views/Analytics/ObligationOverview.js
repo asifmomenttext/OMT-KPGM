@@ -16,6 +16,7 @@ import {
   LIST_DASHBOARD_DATA_LOADING,
   RESET_DASHBOARD_CACHE,
 } from "../../../actions/types";
+import { normalizeRoleString } from "../../../utils/roleUtils";
 
 const { RangePicker } = DatePicker;
 
@@ -307,17 +308,6 @@ const sumStakeholderBucketValues = (obj) => {
   return sum;
 };
 
-/** Row fallback: same semantics as API maps — per-email counts, then sum all bucket values. */
-const tallyStakeholderFieldFromRows = (rowList, field) => {
-  const acc = {};
-  rowList.forEach((r) => {
-    const k = String(r?.[field] ?? "").trim();
-    if (!k) return;
-    acc[k] = (acc[k] || 0) + 1;
-  });
-  return Object.values(acc).reduce((s, v) => s + (Number(v) || 0), 0);
-};
-
 /** One color per bar when plotOptions.bar.distributed is true (cycles if more bars than entries). */
 const OVERVIEW_DISTRIBUTED_BAR_COLORS = [
   "#6366f1",
@@ -370,7 +360,6 @@ const ObligationOverview = ({
   checkToken,
   dashboardLoaded,
   dashboardParams,
-  dashboardData,
   dashboardGetStats,
   dashboardMetricsTotal,
   companyList,
@@ -389,10 +378,6 @@ const ObligationOverview = ({
   const inFlightKeyRef = useRef(null);
   /** Set true on Refresh button so next metrics request includes isRefresh: true. */
   const pendingManualRefreshRef = useRef(false);
-  const rows = useMemo(
-    () => (Array.isArray(dashboardData) ? dashboardData : []),
-    [dashboardData]
-  );
 
   const getStats =
     dashboardGetStats != null && typeof dashboardGetStats === "object" ? dashboardGetStats : null;
@@ -617,28 +602,15 @@ const ObligationOverview = ({
     }
   }, [dateRange]);
 
+  /** Obligation status chart: `getStats` only — USER → `user_status`, all other roles → `admin_status`. */
+  const normalizedSessionRole = normalizeRoleString(localStorage.getItem("role") || "");
   const statusChart = useMemo(() => {
-    const preferUserStatus = isUserRoleSelected();
-    const buildFromRowObjects = () => {
-      const statusTotals = {};
-      rows.forEach((row) => {
-        const userStatus = row?.user_status && typeof row.user_status === "object" ? row.user_status : null;
-        const adminStatus = row?.admin_status && typeof row.admin_status === "object" ? row.admin_status : null;
-        const source = preferUserStatus ? (userStatus || {}) : (adminStatus || {});
-        Object.entries(source).forEach(([k, v]) => {
-          const count = Number(v) || 0;
-          const label = mapStatusKeyToLabel(k);
-          statusTotals[label] = (statusTotals[label] || 0) + count;
-        });
-      });
-      return statusTotals;
-    };
-
-    let statusTotals = {};
+    const statusTotals = {};
     if (getStats) {
       const userSt = getStats.user_status && typeof getStats.user_status === "object" ? getStats.user_status : null;
       const adminSt = getStats.admin_status && typeof getStats.admin_status === "object" ? getStats.admin_status : null;
-      const source = preferUserStatus ? (userSt || {}) : (adminSt || {});
+      const source =
+        normalizedSessionRole === "USER" ? userSt || {} : adminSt || {};
       if (Object.keys(source).length > 0) {
         Object.entries(source).forEach(([k, v]) => {
           const label = mapStatusKeyToLabel(k);
@@ -646,13 +618,10 @@ const ObligationOverview = ({
         });
       }
     }
-    if (Object.keys(statusTotals).length === 0) {
-      statusTotals = buildFromRowObjects();
-    }
     const labels = STATUS_ORDER.filter((label) => (statusTotals[label] || 0) > 0);
     const series = labels.map((label) => statusTotals[label]);
     return { labels, series };
-  }, [rows, getStats]);
+  }, [getStats, normalizedSessionRole]);
 
   statusChartLabelsRef.current = statusChart.labels;
 
@@ -719,16 +688,8 @@ const ObligationOverview = ({
       return { labels, series: [eventBased, derivedTime] };
     }
 
-    let eventBased = 0;
-    let timeBased = 0;
-    rows.forEach((row) => {
-      const t = normTypeKey(row?.types || "");
-      if (t === "yes" || t === "event based") eventBased += 1;
-      else timeBased += 1;
-    });
-    if (eventBased === 0 && timeBased === 0) return { labels, series: [0, 0] };
-    return { labels, series: [eventBased, timeBased] };
-  }, [rows, getStats, dashboardMetricsTotal]);
+    return { labels, series: [0, 0] };
+  }, [getStats, dashboardMetricsTotal]);
 
   const stakeholderChart = useMemo(() => {
     const categories = [
@@ -738,18 +699,18 @@ const ObligationOverview = ({
     ];
     const approverTotal = isStakeholderCountMap(getStats?.approver)
       ? sumStakeholderBucketValues(getStats.approver)
-      : tallyStakeholderFieldFromRows(rows, "approver");
+      : 0;
     const ownerTotal = isStakeholderCountMap(getStats?.owner)
       ? sumStakeholderBucketValues(getStats.owner)
-      : tallyStakeholderFieldFromRows(rows, "owner");
+      : 0;
     const contractOwnerTotal = isStakeholderCountMap(getStats?.contract_owner)
       ? sumStakeholderBucketValues(getStats.contract_owner)
-      : tallyStakeholderFieldFromRows(rows, "contract_owner");
+      : 0;
     return {
       categories,
       series: [approverTotal, ownerTotal, contractOwnerTotal],
     };
-  }, [rows, getStats]);
+  }, [getStats]);
 
   const categoryChart = useMemo(() => {
     if (getStats?.obligation_category && typeof getStats.obligation_category === "object") {
@@ -762,17 +723,8 @@ const ObligationOverview = ({
         return { categories, series };
       }
     }
-    const counts = {};
-    rows.forEach((row) => {
-      const key = String(row?.obligation_category || "").trim() || "Others";
-      counts[key] = (counts[key] || 0) + 1;
-    });
-    const categories = Object.keys(counts);
-    return {
-      categories: categories.length ? categories : [],
-      series: categories.length ? categories.map((c) => counts[c]) : [],
-    };
-  }, [rows, getStats]);
+    return { categories: [], series: [] };
+  }, [getStats]);
 
   const priorityChart = useMemo(() => {
     if (getStats?.priority && typeof getStats.priority === "object") {
@@ -789,15 +741,8 @@ const ObligationOverview = ({
         return { labels, series };
       }
     }
-    const counts = { High: 0, Medium: 0, Low: 0 };
-    rows.forEach((row) => {
-      const p = toTitle(row?.priority || "");
-      if (p === "High" || p === "Medium" || p === "Low") counts[p] += 1;
-    });
-    const labels = ["High", "Medium", "Low"];
-    const series = labels.map((k) => counts[k]);
-    return { labels, series };
-  }, [rows, getStats]);
+    return { labels: ["High", "Medium", "Low"], series: [0, 0, 0] };
+  }, [getStats]);
 
   /** Contract wise category: `getStats.contract_category` keys = category title, values = count. */
   const contractWiseCategoryChart = useMemo(() => {
@@ -822,14 +767,8 @@ const ObligationOverview = ({
 
     const fromStats = barsFromCategoryMap(getStats?.contract_category);
     if (fromStats) return fromStats;
-
-    const counts = {};
-    rows.forEach((row) => {
-      const k = String(row?.contract_category ?? "").trim() || "Others";
-      counts[k] = (counts[k] || 0) + 1;
-    });
-    return barsFromCategoryMap(counts) ?? { contractLabels: [], counts: [] };
-  }, [rows, getStats]);
+    return { contractLabels: [], counts: [] };
+  }, [getStats]);
 
   const chartHasData = useMemo(
     () => ({
@@ -1364,7 +1303,6 @@ const mapStateToProps = (state) => ({
   checkToken: state.auth.checkToken,
   dashboardLoaded: state.analytics?.loaded,
   dashboardParams: state.analytics?.params,
-  dashboardData: state.analytics?.data ?? [],
   dashboardGetStats: state.analytics?.getStats ?? null,
   dashboardMetricsTotal: state.analytics?.metricsTotal ?? null,
   /** Re-subscribe so first paint after OTP re-runs metrics when listCompany + NavTeamSelector settle */

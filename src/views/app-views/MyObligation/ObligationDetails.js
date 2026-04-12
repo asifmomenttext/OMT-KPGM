@@ -261,7 +261,20 @@ const ObligationDetails = ({ taskId, reportNumber, types, instanceRow, setshow, 
     setDetailLoading(false);
 
     const s = savedRes?.data?.statuscode === 200 ? (savedRes.data.data ?? savedRes.data) : null;
-    const detail = detailRes?.data?.statuscode === 200 ? (detailRes.data.data ?? detailRes.data) : null;
+    const detailFetchOk = detailRes?.data?.statuscode === 200;
+    const detail = detailFetchOk ? (detailRes.data.data ?? detailRes.data) : null;
+
+    const detailRoleNonEmpty = (v) => v != null && String(v).trim() !== "";
+    const hasInstanceDetailRole =
+      detailRoleNonEmpty(detail?.role) ||
+      (detail?.overview &&
+        typeof detail.overview === "object" &&
+        detailRoleNonEmpty(detail.overview.role)) ||
+      (detail?.details &&
+        typeof detail.details === "object" &&
+        detailRoleNonEmpty(detail.details.role));
+    /* Save/Submit / Esc1 radios require a real instance role from get-team-instance-detail — not roleContext alone (e.g. Approvals). */
+    const instanceAllowsWorkflowActions = !detailFetchOk || hasInstanceDetailRole;
 
     const roleFromApi = (detail?.role ?? detail?.overview?.role ?? s?.role) != null && String(detail?.role ?? detail?.overview?.role ?? s?.role).trim() !== ""
       ? String(detail?.role ?? detail?.overview?.role ?? s?.role).trim()
@@ -296,7 +309,7 @@ const ObligationDetails = ({ taskId, reportNumber, types, instanceRow, setshow, 
     if (s) {
       setSavedData(s);
     }
-    populateSavedFields(mergedForPopulate, effectiveRole);
+    populateSavedFields(mergedForPopulate, effectiveRole, instanceAllowsWorkflowActions);
 
     if (detail) {
       buildObligationTab(detail, s);
@@ -442,7 +455,7 @@ const ObligationDetails = ({ taskId, reportNumber, types, instanceRow, setshow, 
     return apiStatus;
   };
 
-  const populateSavedFields = (s, effectiveRoleArg) => {
+  const populateSavedFields = (s, effectiveRoleArg, instanceAllowsWorkflowActions = true) => {
     const rawStatus = s?.status ?? s?.user_status ?? s?.admin_status ?? "";
     setStatusRadio(normalizeStatusFromApi(rawStatus) || rawStatus);
     setPenalty(s?.penalty != null ? String(s.penalty) : "");
@@ -520,6 +533,9 @@ const ObligationDetails = ({ taskId, reportNumber, types, instanceRow, setshow, 
         const v = String(sm["2"]).toLowerCase();
         if (v === "draft" || v === "rejected") canEdit = true;
       }
+    }
+    if (!instanceAllowsWorkflowActions) {
+      canEdit = false;
     }
     setDraftVal(canEdit);
   };
