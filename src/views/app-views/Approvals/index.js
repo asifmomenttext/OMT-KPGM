@@ -3,7 +3,6 @@ import {
   Table,
   Button,
   Input,
-  Select,
   Tag,
   message,
   Spin,
@@ -29,7 +28,6 @@ import { BACKEND_URL_2 } from "../../../actions/types";
 import ObligationDetails from "../MyObligation/ObligationDetails";
 
 const { TabPane } = Tabs;
-const { Option } = Select;
 
 const getStatusDisplayLabel = (v) => {
   if (v == null || v === "") return v;
@@ -189,6 +187,16 @@ const CellWithEllipsis = ({ children }) => {
   );
 };
 
+const getDetailTabLabel = (record) => {
+  const title =
+    record?.o_title ??
+    record?.obligation_title ??
+    record?.description ??
+    record?.requirements_title;
+  const text = toDisplayText(title);
+  return text !== "—" ? text : "Task";
+};
+
 const ApprovalsTable = ({
   loading,
   displayList,
@@ -328,32 +336,6 @@ const ApprovalsTable = ({
             </a>
           </Popover>
         );
-      },
-    },
-    {
-      title: "Approval Status",
-      key: "approval_status",
-      width: 160,
-      render: (_, r) => {
-        const canAct = canEsc1SelectOrApproveRow(r);
-        if (canAct) {
-          return (
-            <div onClick={(e) => e.stopPropagation()}>
-              <Select
-                size="small"
-                placeholder="Action"
-                style={{ width: 130 }}
-                value={r.approval === true ? true : r.approval === false ? false : undefined}
-                onChange={(val) => handleApproval([r], val)}
-              >
-                <Option value={true}>Approve</Option>
-                <Option value={false}>Reject</Option>
-              </Select>
-            </div>          );
-        }
-        if (r.approval === true) return <Tag color="green">Approved</Tag>;
-        if (r.approval === false) return <Tag color="red">Rejected</Tag>;
-        return "—";
       },
     },
     {
@@ -527,7 +509,7 @@ const ApprovalsPage = ({ isAuthenticated, authLoading }) => {
     const key = `detail-${detailKeyRef.current}`;
     setTabs((prev) => [
       ...prev,
-      { key, label: "Task", closable: true, isList: false, record },
+      { key, label: getDetailTabLabel(record), closable: true, isList: false, record },
     ]);
     setActiveKey(key);
   }, []);

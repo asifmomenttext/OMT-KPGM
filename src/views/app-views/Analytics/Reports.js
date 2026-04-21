@@ -51,11 +51,11 @@ const AnalyticsReports = ({ isAuthenticated, authLoading }) => {
   const roleRaw = localStorage.getItem("role") || "";
   const normalizedRole = normalizeRoleString(roleRaw);
   const isSuperUser = normalizedRole === "SUPER USER";
-  /** Plain USER (check-token) must not see Audit Report — not CUSTOM USER unless same token. */
-  const isUserRole = normalizedRole === "USER";
+  const isAuditBlockedRole =
+    normalizedRole === "USER" || normalizedRole === "CUSTOM USER";
   const visibleCards = REPORT_CARDS.filter((card) => {
     if (card.key === "user-login" && !isSuperUser) return false;
-    if (card.key === "audit" && isUserRole) return false;
+    if (card.key === "audit" && isAuditBlockedRole) return false;
     return true;
   });
 

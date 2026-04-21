@@ -3,7 +3,6 @@ import {
   Table,
   Button,
   Input,
-  Select,
   message,
   Spin,
   Popover,
@@ -28,7 +27,6 @@ import {
 import { BACKEND_URL_2 } from "../../../actions/types";
 import ObligationDetails from "../MyObligation/ObligationDetails";
 
-const { Option } = Select;
 const { TabPane } = Tabs;
 
 const getStatusDisplayLabel = (v) => {
@@ -137,6 +135,16 @@ const CellWithEllipsis = ({ children }) => {
       </div>
     </Tooltip>
   );
+};
+
+const getDetailTabLabel = (record) => {
+  const title =
+    record?.o_title ??
+    record?.obligation_title ??
+    record?.description ??
+    record?.requirements_title;
+  const text = toDisplayText(title);
+  return text !== "—" ? text : "Task";
 };
 
 const AuditingTable = ({
@@ -261,7 +269,11 @@ const AuditingTable = ({
       key: "owner_remarks",
       width: 150,
       ellipsis: true,
-      render: (v) => <CellWithEllipsis>{toDisplayText(v)}</CellWithEllipsis>,
+      render: (v, r) => (
+        <CellWithEllipsis>
+          {toDisplayText(v ?? r?.owner_remark ?? r?.Owner_remark)}
+        </CellWithEllipsis>
+      ),
     },
     {
       title: "Escalator Remarks",
@@ -269,7 +281,16 @@ const AuditingTable = ({
       key: "escalator_remarks",
       width: 160,
       ellipsis: true,
-      render: (v) => <CellWithEllipsis>{toDisplayText(v)}</CellWithEllipsis>,
+      render: (v, r) => (
+        <CellWithEllipsis>
+          {toDisplayText(
+            v ??
+              r?.esc1_remark ??
+              r?.escalator1_remark ??
+              r?.Esc1_remark
+          )}
+        </CellWithEllipsis>
+      ),
     },
     {
       title: "Files",
@@ -300,29 +321,6 @@ const AuditingTable = ({
         if (r.approval === false) return "Rejected";
         return "—";
       },
-    },
-    {
-      title: "Audit Status",
-      key: "audit_status",
-      width: 160,
-      render: (_, r) => (
-        <div onClick={(e) => e.stopPropagation()}>
-          {canAudit ? (
-            <Select
-              size="small"
-              placeholder="Action"
-              style={{ width: 140 }}
-              value={r.audit_status === true ? true : r.audit_status === false ? false : undefined}
-              onChange={(val) => handleAudit([r], val)}
-            >
-              <Option value={true}>Approve</Option>
-              <Option value={false}>Reject</Option>
-            </Select>
-          ) : (
-            (r.audit_status === true && "Approved") || (r.audit_status === false && "Rejected") || "—"
-          )}
-        </div>
-      ),
     },
     {
       title: "",
@@ -463,7 +461,7 @@ const AuditingPage = ({ isAuthenticated, authLoading }) => {
     const key = `detail-${detailKeyRef.current}`;
     setTabs((prev) => [
       ...prev,
-      { key, label: "Task", closable: true, isList: false, record },
+      { key, label: getDetailTabLabel(record), closable: true, isList: false, record },
     ]);
     setActiveKey(key);
   }, []);

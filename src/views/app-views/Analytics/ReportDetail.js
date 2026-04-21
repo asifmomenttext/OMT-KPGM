@@ -106,7 +106,8 @@ const ReportDetail = ({ isAuthenticated, authLoading }) => {
   const roleRaw = localStorage.getItem("role") || "";
   const normalizedRole = normalizeRoleString(roleRaw);
   const isSuperUser = normalizedRole === "SUPER USER";
-  const isUserRole = normalizedRole === "USER";
+  const isAuditBlockedRole =
+    normalizedRole === "USER" || normalizedRole === "CUSTOM USER";
 
   const isStatus = reportType === "status";
   const isPriority = reportType === "priority";
@@ -115,7 +116,7 @@ const ReportDetail = ({ isAuthenticated, authLoading }) => {
   const isUserLogin = reportType === "user-login";
   const isAudit = reportType === "audit";
   const canAccessUserLogin = !isUserLogin || isSuperUser;
-  const canAccessAudit = !isAudit || !isUserRole;
+  const canAccessAudit = !isAudit || !isAuditBlockedRole;
   const validType = isStatus || isPriority || isFrequency || isComprehensive || isUserLogin || isAudit;
 
   const loadData = useCallback(
@@ -124,7 +125,7 @@ const ReportDetail = ({ isAuthenticated, authLoading }) => {
       setData([]);
       return;
     }
-    if (isAudit && isUserRole) {
+    if (isAudit && isAuditBlockedRole) {
       setData([]);
       setTotal(0);
       return;
@@ -279,7 +280,7 @@ const ReportDetail = ({ isAuthenticated, authLoading }) => {
     isFrequency,
     isUserLogin,
     isAudit,
-    isUserRole,
+    isAuditBlockedRole,
     form,
   ]
   );
@@ -391,7 +392,7 @@ const ReportDetail = ({ isAuthenticated, authLoading }) => {
   }, [isAuthenticated, companyId, teamId, form, pollTaskAndDownload]);
 
   const handleDownloadAudit = useCallback(async () => {
-    if (isUserRole) {
+    if (isAuditBlockedRole) {
       message.warning("You do not have access to this report.");
       return;
     }
@@ -437,7 +438,7 @@ const ReportDetail = ({ isAuthenticated, authLoading }) => {
       "audit",
       `audit-log-${moment().format("YYYY-MM-DD")}.xlsx`
     );
-  }, [isAuthenticated, companyId, form, pollTaskAndDownload, isUserRole]);
+  }, [isAuthenticated, companyId, form, pollTaskAndDownload, isAuditBlockedRole]);
 
   const handleDownload = useCallback(async () => {
     if (!validType || !isAuthenticated || !companyId || !teamId) {
@@ -555,7 +556,7 @@ const ReportDetail = ({ isAuthenticated, authLoading }) => {
   useEffect(() => {
     if (!validType || !isAuthenticated || !companyId) return;
     if (isUserLogin && !teamId) return;
-    if (isAudit && isUserRole) return;
+    if (isAudit && isAuditBlockedRole) return;
     const isObligationReport =
       isStatus || isPriority || isFrequency || isComprehensive;
     if (isObligationReport) {
@@ -571,7 +572,7 @@ const ReportDetail = ({ isAuthenticated, authLoading }) => {
     teamId,
     isUserLogin,
     isAudit,
-    isUserRole,
+    isAuditBlockedRole,
     loadData,
     isStatus,
     isPriority,

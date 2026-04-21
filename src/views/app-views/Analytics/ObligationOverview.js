@@ -170,7 +170,7 @@ const chartLabelToDashboardCategory = (chartLabel) => {
   return s;
 };
 
-const STATUS_REPORT_MODAL_PAGE_SIZE = 20;
+const STATUS_REPORT_MODAL_PAGE_SIZE = 10;
 
 const dedupeStatusReportRows = (arr) => {
   if (!Array.isArray(arr)) return [];
@@ -247,7 +247,14 @@ const STATUS_MODAL_TABLE_COLUMNS = [
     key: "obligation_description",
     width: 220,
     ellipsis: true,
-    render: (v) => statusModalDash(v),
+    render: (v, row) =>
+      statusModalDash(
+        v ??
+          row?.description ??
+          row?.obligation_desc ??
+          row?.obligationDescription ??
+          row?.Description
+      ),
   },
   { title: "Report number", dataIndex: "report_number", key: "report_number", width: 200, ellipsis: true, render: (v) => statusModalDash(v) },
   {
@@ -284,7 +291,6 @@ const STATUS_MODAL_TABLE_COLUMNS = [
   { title: "Effective date", dataIndex: "effective_date", key: "effective_date", width: 140, ellipsis: true, render: (v) => statusModalDash(v) },
   { title: "Expiration date", dataIndex: "expiration_date", key: "expiration_date", width: 140, ellipsis: true, render: (v) => statusModalDash(v) },
   { title: "Amendments", dataIndex: "amendments", key: "amendments", width: 120, ellipsis: true, render: (v) => statusModalDash(v) },
-  { title: "Amendment", dataIndex: "amendment", key: "amendment", width: 96, render: (v) => statusModalDash(v) },
 ];
 
 const toTitle = (value) =>
@@ -293,19 +299,13 @@ const toTitle = (value) =>
     .replace(/\s+/g, " ")
     .replace(/\b\w/g, (c) => c.toUpperCase());
 
-/** Sum all numeric values under keys in getStats approver / owner / contract_owner maps. */
+/** Stakeholder-wise chart uses distinct stakeholder count (number of keys), not summed bucket values. */
 const isStakeholderCountMap = (obj) =>
   obj != null && typeof obj === "object" && !Array.isArray(obj);
 
-const sumStakeholderBucketValues = (obj) => {
+const countStakeholderKeys = (obj) => {
   if (!isStakeholderCountMap(obj)) return 0;
-  let sum = 0;
-  for (const key of Object.keys(obj)) {
-    if (String(key).trim() === "") continue;
-    const v = obj[key];
-    sum += Number(v) || 0;
-  }
-  return sum;
+  return Object.keys(obj).filter((key) => String(key).trim() !== "").length;
 };
 
 /** One color per bar when plotOptions.bar.distributed is true (cycles if more bars than entries). */
@@ -698,13 +698,13 @@ const ObligationOverview = ({
       "Business User/Contract Owner",
     ];
     const approverTotal = isStakeholderCountMap(getStats?.approver)
-      ? sumStakeholderBucketValues(getStats.approver)
+      ? countStakeholderKeys(getStats.approver)
       : 0;
     const ownerTotal = isStakeholderCountMap(getStats?.owner)
-      ? sumStakeholderBucketValues(getStats.owner)
+      ? countStakeholderKeys(getStats.owner)
       : 0;
     const contractOwnerTotal = isStakeholderCountMap(getStats?.contract_owner)
-      ? sumStakeholderBucketValues(getStats.contract_owner)
+      ? countStakeholderKeys(getStats.contract_owner)
       : 0;
     return {
       categories,

@@ -6,6 +6,7 @@ import { checkUserByEmail } from "../../../apis/login/user";
 import { RESET_ERROR_USER } from "../../../actions/types";
 import { useParams } from "react-router-dom";
 import { listContractByUserFunc, delegateTeamUserFunc } from "../../../apis/dashboard/operations";
+import { normalizeRoleString } from "../../../utils/roleUtils";
 
 
 const DEFAULT_PAGE_SIZE = 20;
@@ -55,6 +56,8 @@ const Delegation = ({
 
   const companyId = localStorage.getItem("company_selected");
   const teamId = localStorage.getItem("team_selected_id");
+  const normalizedRole = normalizeRoleString(localStorage.getItem("role") || "");
+  const isDelegationReadOnlyRole = normalizedRole === "CUSTOM USER";
 
   const userExists = !isUserError && emailUserId != null;
   const showUserNameFields = !!isUserError;
@@ -125,6 +128,13 @@ const Delegation = ({
   }, [companyId, teamId, apiTypes, searchTerm]);
 
   const getRowKey = (r) => r.team_obligation_id ?? r.tm_obligation_id ?? r.report_number ?? r.id ?? JSON.stringify(r);
+
+  useEffect(() => {
+    if (!isDelegationReadOnlyRole) return;
+    setIsAllSelected(false);
+    setExcludedIds(new Set());
+    setSelectedRowKeys([]);
+  }, [isDelegationReadOnlyRole]);
 
   useEffect(() => {
     setSelectedRowKeys((prev) =>
@@ -277,10 +287,14 @@ const Delegation = ({
                 columns={columns}
                 dataSource={dataList ?? []}
                 rowKey={getRowKey}
-                rowSelection={{
-                  selectedRowKeys: displaySelectedKeys,
-                  onChange: handleSelectionChange,
-                }}
+                rowSelection={
+                  isDelegationReadOnlyRole
+                    ? undefined
+                    : {
+                        selectedRowKeys: displaySelectedKeys,
+                        onChange: handleSelectionChange,
+                      }
+                }
                 loading={loading}
                 pagination={{
                   current: currentPage,

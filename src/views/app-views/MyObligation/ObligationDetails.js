@@ -344,17 +344,17 @@ const ObligationDetails = ({ taskId, reportNumber, types, instanceRow, setshow, 
       { key: "o1",  id: "Report Number",    desc: fmt(ov?.report_number ?? detailOrFlat?.report_number) },
       { key: "o2",  id: "Due Date",          desc: fmt(ov?.due_date ?? detailOrFlat?.due_date) },
       { key: "o3",  id: "Submitted On",      desc: fmt(ov?.submitted_on ?? detailOrFlat?.submitted_on) },
-      { key: "o4",  id: "Obligation Code",   desc: fmt(det?.obligation_code ?? detailOrFlat?.o_code) },
-      { key: "o5",  id: "Obligation Title",  desc: fmt(det?.obligation_title ?? detailOrFlat?.o_title) },
+      { key: "o4",  id: "Obligation Code",   desc: fmt(det?.obligation_code ?? detailOrFlat?.o_code ?? detailOrFlat?.obligation_code) },
+      { key: "o5",  id: "Obligation Title",  desc: fmt(det?.obligation_title ?? detailOrFlat?.o_title ?? detailOrFlat?.obligation_title ?? detailOrFlat?.name) },
       { key: "o6",  id: "Type",              desc: fmt(det?.types ?? detailOrFlat?.o_types ?? detailOrFlat?.types) },
-      { key: "o7",  id: "Category",          desc: fmt(det?.obligation_category ?? detailOrFlat?.o_category) },
-      { key: "o8",  id: "Description",       desc: fmt(det?.obligation_description ?? detailOrFlat?.o_description) },
-      { key: "o9",  id: "Priority",          desc: fmt(detailOrFlat?.priority) },
-      { key: "o10", id: "Performance Type",  desc: fmt(detailOrFlat?.performance_type) },
-      { key: "o11", id: "Responsibility",    desc: fmt(detailOrFlat?.responsibility) },
-      { key: "o12", id: "Frequency",         desc: fmt(detailOrFlat?.frequency) },
-      { key: "o13", id: "Clause No",         desc: fmt(detailOrFlat?.clause_no) },
-      { key: "o14", id: "Clause Name",       desc: fmt(detailOrFlat?.clause_name) },
+      { key: "o7",  id: "Category",          desc: fmt(det?.obligation_category ?? detailOrFlat?.o_category ?? detailOrFlat?.obligation_category) },
+      { key: "o8",  id: "Description",       desc: fmt(det?.obligation_description ?? detailOrFlat?.o_description ?? detailOrFlat?.description) },
+      { key: "o9",  id: "Priority",          desc: fmt(det?.priority ?? detailOrFlat?.priority) },
+      { key: "o10", id: "Performance Type",  desc: fmt(det?.performance_type ?? detailOrFlat?.performance_type) },
+      { key: "o11", id: "Responsibility",    desc: fmt(det?.responsibility ?? detailOrFlat?.responsibility) },
+      { key: "o12", id: "Frequency",         desc: fmt(det?.frequency ?? detailOrFlat?.frequency) },
+      { key: "o13", id: "Clause No",         desc: fmt(det?.clause_no ?? detailOrFlat?.clause_no) },
+      { key: "o14", id: "Clause Name",       desc: fmt(det?.clause_name ?? detailOrFlat?.clause_name) },
       { key: "o15", id: "Proof Required",    desc: (det?.file_flag ?? detailOrFlat?.proof) ? "Yes" : "No" },
     ]);
   };
@@ -378,8 +378,8 @@ const ObligationDetails = ({ taskId, reportNumber, types, instanceRow, setshow, 
       { key: "c7",  id: "Entity Name",         desc: fmt(det?.entity ?? detailOrFlat?.entity_name ?? detailOrFlat?.entity) },
       { key: "c8",  id: "Counterparty Name",   desc: fmt(det?.counterparty_name ?? detailOrFlat?.counterparty_name) },
       { key: "c9",  id: "Effective Date",      desc: fmtDate(det?.effective_date ?? detailOrFlat?.effective_date) },
-      { key: "c10", id: "Expiry Date",         desc: fmtDate(det?.expiry_date ?? detailOrFlat?.expiry_date) },
-      { key: "c11", id: "Description",         desc: fmt(det?.contract_description ?? detailOrFlat?.c_description) },
+      { key: "c10", id: "Expiry Date",         desc: fmtDate(det?.expiry_date ?? detailOrFlat?.expiry_date ?? detailOrFlat?.expiration_date) },
+      { key: "c11", id: "Description",         desc: fmt(det?.contract_description ?? detailOrFlat?.c_description ?? detailOrFlat?.contract_description) },
     ]);
   };
 
@@ -1060,15 +1060,12 @@ const ObligationDetails = ({ taskId, reportNumber, types, instanceRow, setshow, 
                     <Radio.Group
                       onChange={(e) => {
                         const v = e.target.value;
-                        setApprovalState(v === "approve" ? true : v === "reject" ? false : null);
+                        setApprovalState(v === "approve" ? true : null);
                       }}
-                      value={
-                        approvalState === true ? "approve" : approvalState === false ? "reject" : undefined
-                      }
+                      value={approvalState === true ? "approve" : undefined}
                       disabled={isOwner || isEsc2}
                     >
                       <Radio value="approve">Approve</Radio>
-                      <Radio value="reject">Reject</Radio>
                     </Radio.Group>
                   ) : approvalState === null
                     ? ""
